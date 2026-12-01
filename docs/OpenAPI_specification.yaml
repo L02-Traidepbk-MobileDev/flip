@@ -1,11 +1,8 @@
 openapi: 3.0.3
 info:
   title: Flip API
-  version: 0.5.1
+  version: 0.6.0
   description: REST API for Flip.
-servers:
-  - url: http://localhost:8080/v1
-    description: Development
 tags:
   - name: Auth
   - name: Profile
@@ -26,7 +23,9 @@ paths:
       tags:
         - Auth
       summary: Gửi OTP tới số điện thoại
-      description: Yêu cầu gửi mã OTP 6 chữ số; không tiết lộ tài khoản đã tồn tại hay chưa.
+      description: Gửi OTP 6 chữ số, hiệu lực 30 giây kể từ lúc phát hành; gửi lại sau 30 giây. Không tiết lộ tài
+        khoản đã tồn tại hay chưa. Khi đăng ký, client gửi displayName để kiểm tra trước khi gửi OTP; khi đăng nhập
+        chỉ cần phone. Mã mới vô hiệu mã cũ.
       operationId: requestOtp
       security: []
       requestBody:
@@ -40,12 +39,23 @@ paths:
               properties:
                 phone:
                   $ref: '#/components/schemas/Phone'
-            example:
-              phone: '+84901234567'
+                displayName:
+                  type: string
+                  minLength: 1
+                  maxLength: 50
+                  pattern: \S
+                  description: Biệt danh khi chọn đăng ký; bỏ qua khi đăng nhập.
+            examples:
+              login:
+                value:
+                  phone: '+84901234567'
+              register:
+                value:
+                  phone: '+84901234567'
+                  displayName: Nhi
       responses:
         '202':
-          description: Hệ thống đã chấp nhận yêu cầu gửi OTP; chưa đảm bảo SMS đã được giao tới điện 
-            thoại
+          description: Hệ thống đã chấp nhận yêu cầu gửi OTP; chưa đảm bảo SMS đã được giao tới điện thoại
           content:
             application/json:
               schema:
@@ -62,10 +72,10 @@ paths:
                     format: date-time
                     description: Thời điểm nút "Gửi lại" khả dụng
               example:
-                expiresAt: '2026-11-18T09:05:00Z'
-                resendAvailableAt: '2026-11-18T09:01:00Z'
+                expiresAt: '2026-11-18T09:00:30Z'
+                resendAvailableAt: '2026-11-18T09:00:30Z'
         '422':
-          description: Số điện thoại không hợp lệ.
+          description: Số điện thoại hoặc biệt danh không hợp lệ.
           content:
             application/json:
               schema:
@@ -78,13 +88,18 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-01
+        - UC-15
   /auth/otp/verify:
     post:
       tags:
         - Auth
       summary: Xác minh OTP, đăng ký hoặc đăng nhập
-      description: Xác minh mã OTP 6 chữ số; trả 200 khi đăng nhập và 201 khi tạo tài khoản mới. Phiên 
-        được duy trì bằng refresh token rotation và thời gian không hoạt động 14 ngày.
+      description: 'Xác minh OTP đúng 6 chữ số, còn hạn 30 giây. Server xác định tài khoản: 200 khi đã tồn tại,
+        kể cả bắt đầu từ Đăng ký; 201 khi tạo mới. Nếu chưa có tài khoản và chưa có displayName, trả 422 DISPLAY_NAME_REQUIRED
+        để chuyển UC-01; không tạo tài khoản hoặc tiêu thụ OTP khi chưa hoàn tất, cho bổ sung trong thời hạn OTP
+        hoặc yêu cầu mã mới. Refresh rotation với inactivity 14 ngày.'
       operationId: verifyOtp
       security: []
       requestBody:
@@ -109,13 +124,16 @@ paths:
                   example: '012345'
                 displayName:
                   type: string
-                  description: Bắt buộc khi đăng ký mới
+                  minLength: 1
+                  maxLength: 50
+                  pattern: \S
+                  description: Bắt buộc khi tạo mới; không ghi đè biệt danh tài khoản đã có.
                 deviceId:
                   type: string
             example:
               phone: '+84901234567'
               code: '012345'
-              displayName: Trang 
+              displayName: Trang
               deviceId: 7d1c2f64-91ab-4a52-8e0f-6f3f6a2d9b10
       responses:
         '200':
@@ -135,7 +153,6 @@ paths:
                   status: active
                   createdAt: '2026-11-18T09:00:00Z'
                 isNewAccount: false
-
         '201':
           description: Đăng ký tài khoản mới thành công.
           content:
@@ -154,28 +171,56 @@ paths:
                   createdAt: '2026-11-18T09:00:00Z'
                 isNewAccount: true
         '401':
-          $ref: '#/components/responses/Unauthorized'
-        '422':
-          description: Thông tin xác minh OTP không hợp lệ.
+          description: OTP không đúng hoặc đã hết hạn.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-              example:
-                code: VALIDATION_ERROR
-                message: OTP phải gồm đúng 6 chữ số.
-                requestId: req_validation_02
+              examples:
+                invalid:
+                  value:
+                    code: OTP_INVALID
+                    message: Mã OTP không đúng.
+                    requestId: req_example
+                expired:
+                  value:
+                    code: OTP_EXPIRED
+                    message: Mã OTP đã hết hạn. Hãy gửi lại mã.
+                    requestId: req_example
+        '422':
+          description: Thông tin xác minh OTP không hợp lệ hoặc thiếu biệt danh khi tạo tài khoản.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                validation:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: OTP phải gồm đúng 6 chữ số.
+                    requestId: req_example
+                displayNameRequired:
+                  value:
+                    code: DISPLAY_NAME_REQUIRED
+                    message: Hãy nhập biệt danh để tạo tài khoản.
+                    requestId: req_example
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-01
+        - UC-15
+        - UC-17
   /auth/social:
     post:
       tags:
         - Auth
       summary: Đăng ký/đăng nhập bằng Apple, Google hoặc Facebook
-      description: Đăng nhập bằng ID token của Apple/Google hoặc access token Facebook đã được xác 
-        minh. Phiên được duy trì bằng refresh token rotation và thời gian không hoạt động 14 ngày.
+      description: Đăng nhập bằng ID token của Apple/Google hoặc access token Facebook đã được xác minh. Phiên được
+        duy trì bằng refresh token rotation và thời gian không hoạt động 14 ngày. Server mở tài khoản đã liên kết
+        (200) hoặc tạo tài khoản mới (201) dựa trên danh tính nhà cung cấp, không tạo bản sao. Hủy xác thực ở client
+        không tạo tài khoản. Nếu cần bổ sung biệt danh khi tạo mới, trả DISPLAY_NAME_REQUIRED.
       operationId: socialAuth
       security: []
       requestBody:
@@ -204,6 +249,9 @@ paths:
                       minLength: 1
                     displayName:
                       type: string
+                      minLength: 1
+                      maxLength: 50
+                      pattern: \S
                 - type: object
                   required:
                     - provider
@@ -223,6 +271,9 @@ paths:
                       minLength: 1
                     displayName:
                       type: string
+                      minLength: 1
+                      maxLength: 50
+                      pattern: \S
             examples:
               google:
                 value:
@@ -252,7 +303,6 @@ paths:
                   status: active
                   createdAt: '2026-11-18T09:00:00Z'
                 isNewAccount: false
-
         '201':
           description: Đăng ký tài khoản mới thành công.
           content:
@@ -271,19 +321,48 @@ paths:
                   createdAt: '2026-11-18T09:00:00Z'
                 isNewAccount: true
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          description: Thông tin xác thực nhà cung cấp không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invalid:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Không thể xác thực với nhà cung cấp.
+                    requestId: req_example
         '422':
-          $ref: '#/components/responses/ValidationError'
+          description: Dữ liệu không hợp lệ hoặc thiếu biệt danh khi tạo mới.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                validation:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: Thông tin đăng nhập không hợp lệ.
+                    requestId: req_example
+                displayNameRequired:
+                  value:
+                    code: DISPLAY_NAME_REQUIRED
+                    message: Hãy nhập biệt danh để tạo tài khoản.
+                    requestId: req_example
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-01
+        - UC-15
+        - UC-17
   /auth/refresh:
     post:
       tags:
         - Auth
       summary: Làm mới access token
-      description: Refresh token rotation. Access token mới có TTL 900 giây; phiên hết hạn sau 14 ngày 
-        không refresh thành công. Mỗi lần refresh thành công gia hạn cửa sổ 14 ngày; không áp dụng thời
-        hạn tuyệt đối cố định khi phiên còn hợp lệ.
+      description: Refresh token rotation. Access token mới có TTL 900 giây; phiên hết hạn sau 14 ngày không refresh
+        thành công. Mỗi lần refresh thành công gia hạn cửa sổ 14 ngày; không áp dụng thời hạn tuyệt đối cố định
+        khi phiên còn hợp lệ.
       operationId: refreshToken
       security: []
       requestBody:
@@ -331,14 +410,16 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-15
   /auth/logout:
     post:
       tags:
         - Auth
       summary: Đăng xuất
-      description: Thu hồi đúng phiên ứng với refreshToken, không thu hồi các thiết bị khác. Gọi lặp 
-        khi phiên đã thu hồi vẫn trả 204. Khi offline client xóa phiên cục bộ và đồng bộ việc thu hồi 
-        từ xa khi có kết nối. Không ảnh hưởng Moment, Check-in, Match hoặc Chat.
+      description: Thu hồi đúng phiên ứng với refreshToken, không thu hồi các thiết bị khác. Gọi lặp khi phiên đã
+        thu hồi vẫn trả 204. Khi offline client xóa phiên cục bộ và đồng bộ việc thu hồi từ xa khi có kết nối. Không
+        ảnh hưởng Moment, Check-in, Match hoặc Chat.
       operationId: logout
       security: []
       requestBody:
@@ -361,6 +442,8 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-20
   /users/me:
     get:
       tags:
@@ -379,6 +462,9 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
       description: Trả hồ sơ tài khoản đã xác thực.
+      x-use-cases:
+        - UC-14
+        - UC-22
     patch:
       tags:
         - Profile
@@ -398,6 +484,7 @@ paths:
                 - cà phê
                 - sách
                 - chụp ảnh
+              lookingFor: Bạn học cùng
           multipart/form-data:
             schema:
               allOf:
@@ -423,14 +510,22 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '500':
           $ref: '#/components/responses/InternalError'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+      x-use-cases:
+        - UC-14
   /venues:
     get:
       tags:
         - Venues
-      summary: Liệt kê địa điểm trong bán kính 150 m
-      description: Yêu cầu vị trí hiện tại (latitude, longitude, accuracy); chỉ trả địa điểm có khoảng 
-        cách từ GPS đến tọa độ địa điểm không quá 150 m. q chỉ lọc trong phạm vi này. Không thể chọn 
-        địa điểm ngoài bán kính.
+      summary: Tìm và xác minh địa điểm check-in
+      description: |
+        Tìm địa điểm trong bán kính 150 m dựa trên mẫu GPS
+        do thiết bị cung cấp.
+        Trả trạng thái đủ điều kiện và verificationToken
+        cho lượt đăng Moment. Không tạo check-in.
+        Chỉ sử dụng khi người dùng chủ động check-in,
+        đăng thêm Moment hoặc xác minh lại vị trí.
       operationId: listVenues
       parameters:
         - name: latitude
@@ -456,6 +551,15 @@ paths:
             type: number
             minimum: 0
           required: true
+        - name: capturedAt
+          in: query
+          required: true
+          description: Thời điểm thiết bị lấy mẫu GPS (UTC); không dùng mẫu quá 5 phút (mốc đề xuất) hoặc thời điểm
+            tương lai.
+          schema:
+            type: string
+            format: date-time
+          example: '2026-11-18T09:14:00Z'
         - name: q
           in: query
           description: 'Tùy chọn: lọc tên các địa điểm nằm trong bán kính 150 m.'
@@ -465,7 +569,7 @@ paths:
         - $ref: '#/components/parameters/Cursor'
       responses:
         '200':
-          description: Các địa điểm cách vị trí hiện tại không quá 150 m (có thể rỗng).
+          description: Kết quả tìm địa điểm và trạng thái xác minh; không đồng nghĩa đã check-in.
           content:
             application/json:
               schema:
@@ -488,23 +592,78 @@ paths:
                       category: cafe
                     isCurrent: false
                     distanceMeters: 73.4
+                    eligible: true
+                    verificationToken: loc_example_opaque_token
+                    verificationExpiresAt: '2026-11-18T09:19:00Z'
+                  - venue:
+                      id: ven_nearby_02
+                      name: Tòa H1
+                      category: campus
+                    isCurrent: false
+                    distanceMeters: 110
+                    eligible: false
+                    verificationToken: null
+                    verificationExpiresAt: null
                 page:
                   limit: 20
                   hasMore: false
-                  nextCursor:
+                  nextCursor: null
+          headers:
+            Cache-Control:
+              description: Không cache dữ liệu vị trí/token xác minh.
+              schema:
+                type: string
+              example: no-store
         '401':
           $ref: '#/components/responses/Unauthorized'
         '422':
-          $ref: '#/components/responses/ValidationError'
+          description: Mẫu GPS không hợp lệ, quá cũ hoặc chưa đủ chính xác.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invalid:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: Tọa độ hoặc thời điểm lấy vị trí không hợp lệ.
+                    requestId: req_example
+                accuracy:
+                  value:
+                    code: LOCATION_ACCURACY_INSUFFICIENT
+                    message: Vị trí chưa đủ chính xác.
+                    requestId: req_example
+                expired:
+                  value:
+                    code: LOCATION_VERIFICATION_EXPIRED
+                    message: Hãy xác minh lại vị trí.
+                    requestId: req_example
         '500':
           $ref: '#/components/responses/InternalError'
+        '403':
+          description: Tài khoản bị hạn chế.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                restricted:
+                  value:
+                    code: ACCOUNT_RESTRICTED
+                    message: Tài khoản bị hạn chế đến hết pilot.
+                    requestId: req_example
+      x-use-cases:
+        - UC-02
+        - UC-03
+        - UC-05
   /checkins/current:
     get:
       tags:
         - Check-ins
       summary: Trạng thái check-in hiện tại
-      description: Trả check-in được giữ lại kể cả khi Moment hết hạn/bị xóa (activeMomentCount = 0). 
-        checkin = null nếu chưa từng check-in hoặc đã chủ động hủy.
+      description: Trả check-in hiện tại chỉ khi còn ít nhất một Moment hợp lệ; checkin=null nếu chưa có hoặc đã
+        kết thúc do hủy, hết hạn/xóa/ẩn Moment cuối, chuyển địa điểm hoặc hạn chế. Không yêu cầu GPS khi mở app/chuyển
+        tab. Server làm hết hiệu lực Like đang chờ liên quan khi check-in kết thúc.
       operationId: getCheckinStatus
       responses:
         '200':
@@ -528,10 +687,10 @@ paths:
                     canDiscover: true
                 none:
                   value:
-                    checkin:
+                    checkin: null
                     restricted: false
                     canDiscover: false
-                idle:
+                multiple:
                   value:
                     checkin:
                       id: chk_01HZX4A2
@@ -540,19 +699,29 @@ paths:
                         name: Highlands Coffee – Thư viện Tạ Quang Bửu
                         category: cafe
                       startedAt: '2026-11-18T09:15:00Z'
-                      activeMomentCount: 0
+                      activeMomentCount: 2
                     restricted: false
+                    canDiscover: true
+                restricted:
+                  value:
+                    checkin: null
+                    restricted: true
                     canDiscover: false
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-03
+        - UC-07
+        - UC-22
     delete:
       tags:
         - Check-ins
       summary: Hủy check-in hiện tại
-      description: Chủ động kết thúc check-in, gỡ Moment còn hiệu lực và vô hiệu Like đang chờ. Match 
-        và Chat đã tạo được giữ.
+      description: Kết thúc đúng check-in được người dùng xác nhận (checkinId), gỡ toàn bộ Moment còn hiển thị,
+        vô hiệu Like đang chờ liên quan; giữ Match/Chat và check-in mới nếu có. Gọi lại khi check-in đích đã kết
+        thúc trả 204; không hủy nhầm check-in mới. Không yêu cầu GPS.
       operationId: cancelCheckin
       responses:
         '204':
@@ -561,17 +730,31 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+      parameters:
+        - name: checkinId
+          in: query
+          required: true
+          description: ID check-in được xác nhận hủy, lấy từ GET /checkins/current.
+          schema:
+            type: string
+            minLength: 1
+      x-use-cases:
+        - UC-04
   /checkins/current/moments:
     get:
       tags:
         - Check-ins
       summary: Moment đang hiệu lực của tôi
-      description: Trả 0 hoặc 1 Moment đang hiệu lực; khi check-in được giữ nhưng không có Moment thì 
-        data = [].
+      description: Trả tất cả Moment còn hiệu lực của check-in hiện tại, mỗi ảnh có publishedAt/expiresAt riêng;
+        data=[] khi không có check-in hợp lệ. Không trả lịch sử dài hạn; không yêu cầu GPS.
       operationId: listCurrentMoments
       responses:
         '200':
-          description: Danh sách có 0 hoặc 1 Moment còn hiệu lực.
+          description: Danh sách 0 hoặc nhiều Moment còn hiệu lực.
           content:
             application/json:
               schema:
@@ -583,34 +766,65 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/MyMoment'
-                    maxItems: 1
-              example:
-                data:
-                  - id: mom_01HZX4A3
-                    photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
-                    caption: Cà phê đen và deadline
-                    venue:
-                      id: ven_01HZX3K9
-                      name: Highlands Coffee – Thư viện Tạ Quang Bửu
-                      category: cafe
-                    publishedAt: '2026-11-18T09:15:00Z'
-                    expiresAt: '2026-11-18T11:15:00Z'
-                    status: active
+              examples:
+                multiple:
+                  value:
+                    data:
+                      - id: mom_01HZX4A3
+                        photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
+                        caption: Cà phê đen và deadline
+                        venue:
+                          id: ven_01HZX3K9
+                          name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                          category: cafe
+                        publishedAt: '2026-11-18T09:15:00Z'
+                        expiresAt: '2026-11-18T11:15:00Z'
+                        status: active
+                      - id: mom_02HZX4A4
+                        photoUrl: https://cdn.flip.example.com/moments/mom_02HZX4A4.jpg
+                        caption: Học cùng nhau
+                        venue:
+                          id: ven_01HZX3K9
+                          name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                          category: cafe
+                        publishedAt: '2026-11-18T09:35:00Z'
+                        expiresAt: '2026-11-18T11:35:00Z'
+                        status: active
+                one:
+                  value:
+                    data:
+                      - id: mom_01HZX4A3
+                        photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
+                        caption: Cà phê đen và deadline
+                        venue:
+                          id: ven_01HZX3K9
+                          name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                          category: cafe
+                        publishedAt: '2026-11-18T09:15:00Z'
+                        expiresAt: '2026-11-18T11:15:00Z'
+                        status: active
+                none:
+                  value:
+                    data: []
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-22
   /moments:
     post:
       tags:
         - Moments
       summary: Đăng Moment
-      description: Mỗi tài khoản tối đa một Moment còn hiệu lực. Đăng thành công tạo check-in mới hoặc 
-        dùng lại check-in tại cùng địa điểm. Khi Moment hết hạn sau 2 giờ hoặc bị xóa, check-in vẫn 
-        được giữ nhưng Discovery tạm ngừng và Like chưa Match hết hiệu lực. Đăng tại địa điểm khác cần 
-        xác nhận; chỉ khi đăng thành công mới kết thúc check-in cũ. Địa điểm phải nằm trong bán kính 
-        150 m tính từ GPS hiện tại; server xác minh lại khi đăng. Replay đúng Idempotency-Key không tạo
-        Moment trùng.
+      description: |
+        Công bố Moment tại địa điểm đã xác minh.
+        - Tạo check-in mới hoặc thêm Moment vào check-in hiện tại.
+        - Mỗi Moment có thời hạn riêng 2 giờ.
+        - Chuyển địa điểm cần xác nhận và chỉ kết thúc check-in cũ
+          khi đăng thành công.
+        - Yêu cầu verificationToken hợp lệ.
+        - Hỗ trợ retry bằng Idempotency-Key, không tạo Moment trùng.
       operationId: createMoment
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
@@ -623,9 +837,7 @@ paths:
               required:
                 - photo
                 - venueId
-                - latitude
-                - longitude
-                - accuracy
+                - verificationToken
               properties:
                 photo:
                   type: string
@@ -633,32 +845,31 @@ paths:
                   description: Ảnh JPEG, PNG hoặc WebP.
                 venueId:
                   type: string
-                  description: Địa điểm đã chọn từ /venues, cách vị trí GPS hiện tại không quá 150 m.
+                  description: ID địa điểm đủ điều kiện từ GET /venues; phải khớp verificationToken.
                 caption:
                   type: string
                   maxLength: 50
                   description: Tùy chọn. Client chặn ký tự thứ 51; server vẫn kiểm tra.
-                latitude:
-                  type: number
-                  minimum: -90
-                  maximum: 90
-                longitude:
-                  type: number
-                  minimum: -180
-                  maximum: 180
-                accuracy:
-                  type: number
-                  minimum: 0
-                  description: Bắt buộc trong POST; độ chính xác tính bằng mét do hệ điều hành trả về; 
-                    server đối chiếu ngưỡng cấu hình (chưa xác định).
                 confirmVenueSwitch:
                   type: boolean
                   default: false
-                  description: true khi người dùng đã xác nhận đổi địa điểm. Nếu gửi lại sau lỗi xác 
-                    nhận 409 với payload thay đổi, client dùng Idempotency-Key mới.
+                  description: true sau khi người dùng xác nhận chuyển địa điểm; không cho đổi khi vị trí vẫn đủ
+                    điều kiện tại địa điểm cũ. Nếu sửa payload sau 409 đã xác nhận thất bại, dùng Idempotency-Key
+                    mới.
+                verificationToken:
+                  type: string
+                  minLength: 1
+                  description: Token xác minh của lượt đăng, nhận từ địa điểm eligible=true tại GET /venues. Không
+                    tự tạo token hoặc dùng lại cho một Moment mới.
             encoding:
               photo:
                 contentType: image/jpeg, image/png, image/webp
+            example:
+              photo: <binary image>
+              venueId: ven_01HZX3K9
+              caption: Cà phê đen và deadline
+              verificationToken: loc_example_opaque_token
+              confirmVenueSwitch: false
       responses:
         '201':
           description: Moment được công bố; check-in được tạo hoặc cập nhật.
@@ -666,49 +877,99 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateMomentResponse'
-              example:
-                checkin:
-                  id: chk_01HZX4A2
-                  venue:
-                    id: ven_01HZX3K9
-                    name: Highlands Coffee – Thư viện Tạ Quang Bửu
-                    category: cafe
-                  startedAt: '2026-11-18T09:15:00Z'
-                  activeMomentCount: 1
-                moment:
-                  id: mom_01HZX4A3
-                  photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
-                  caption: Cà phê đen và deadline
-                  venue:
-                    id: ven_01HZX3K9
-                    name: Highlands Coffee – Thư viện Tạ Quang Bửu
-                    category: cafe
-                  publishedAt: '2026-11-18T09:15:00Z'
-                  expiresAt: '2026-11-18T11:15:00Z'
-                  status: active
+              examples:
+                first:
+                  value:
+                    checkin:
+                      id: chk_01HZX4A2
+                      venue:
+                        id: ven_01HZX3K9
+                        name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                        category: cafe
+                      startedAt: '2026-11-18T09:15:00Z'
+                      activeMomentCount: 1
+                    moment:
+                      id: mom_01HZX4A3
+                      photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
+                      caption: Cà phê đen và deadline
+                      venue:
+                        id: ven_01HZX3K9
+                        name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                        category: cafe
+                      publishedAt: '2026-11-18T09:15:00Z'
+                      expiresAt: '2026-11-18T11:15:00Z'
+                      status: active
+                additional:
+                  value:
+                    checkin:
+                      id: chk_01HZX4A2
+                      venue:
+                        id: ven_01HZX3K9
+                        name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                        category: cafe
+                      startedAt: '2026-11-18T09:15:00Z'
+                      activeMomentCount: 2
+                    moment:
+                      id: mom_02HZX4A4
+                      photoUrl: https://cdn.flip.example.com/moments/mom_02HZX4A4.jpg
+                      caption: Học cùng nhau
+                      venue:
+                        id: ven_01HZX3K9
+                        name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                        category: cafe
+                      publishedAt: '2026-11-18T09:35:00Z'
+                      expiresAt: '2026-11-18T11:35:00Z'
+                      status: active
+                switchVenue:
+                  value:
+                    checkin:
+                      id: chk_new_02
+                      venue:
+                        id: ven_h1
+                        name: Tòa H1
+                        category: campus
+                      startedAt: '2026-11-18T09:50:00Z'
+                      activeMomentCount: 1
+                    moment:
+                      id: mom_new_03
+                      photoUrl: https://cdn.flip.example.com/moments/mom_new_03.jpg
+                      caption: Học cùng nhau
+                      venue:
+                        id: ven_h1
+                        name: Tòa H1
+                        category: campus
+                      publishedAt: '2026-11-18T09:50:00Z'
+                      expiresAt: '2026-11-18T11:50:00Z'
+                      status: active
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true nghĩa là response
+                cũ được trả lại, không thực thi thêm.
               schema:
                 type: boolean
               example: true
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          description: Moment đang có hiệu lực, đổi địa điểm chưa xác nhận hoặc xung đột idempotency.
+          description: Tài khoản bị hạn chế.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               examples:
-                activeMoment:
+                restricted:
                   value:
-                    code: ACTIVE_MOMENT_EXISTS
-                    message: Hãy chờ Moment hiện tại hết hạn hoặc xóa nó trước khi đăng mới.
-                    requestId: req_25
+                    code: ACCOUNT_RESTRICTED
+                    message: Tài khoản bị hạn chế đến hết pilot.
+                    requestId: req_example
+        '409':
+          description: Xung đột idempotency, chưa xác nhận đổi địa điểm, trạng thái check-in đã thay đổi hoặc lượt
+            đăng đã bị hủy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
                 idempotencyInProgress:
                   value:
                     code: IDEMPOTENCY_IN_PROGRESS
@@ -724,12 +985,38 @@ paths:
                     code: VENUE_SWITCH_CONFIRMATION_REQUIRED
                     message: Đăng tại địa điểm mới sẽ kết thúc check-in cũ. Hãy xác nhận để tiếp tục.
                     requestId: req_33
+                switchNotAllowed:
+                  value:
+                    code: VENUE_SWITCH_NOT_ALLOWED
+                    message: Vị trí vẫn phù hợp với địa điểm check-in hiện tại.
+                    requestId: req_example
+                checkinChanged:
+                  value:
+                    code: CHECKIN_CHANGED
+                    message: Check-in đã thay đổi. Hãy cập nhật trạng thái và xác minh lại.
+                    requestId: req_example
+                cancelled:
+                  value:
+                    code: PUBLICATION_CANCELLED
+                    message: Lượt đăng đã được hủy.
+                    requestId: req_example
+                tokenUsed:
+                  value:
+                    code: LOCATION_VERIFICATION_USED
+                    message: Lượt xác minh đã được dùng để đăng Moment.
+                    requestId: req_example
+          headers:
+            Retry-After:
+              description: Chỉ có khi IDEMPOTENCY_IN_PROGRESS; số giây cần chờ.
+              schema:
+                type: integer
+                minimum: 1
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          description: Dữ liệu không hợp lệ hoặc địa điểm vượt bán kính 150 m.
+          description: Dữ liệu ảnh/caption hoặc xác minh vị trí không hợp lệ.
           content:
             application/json:
               schema:
@@ -750,56 +1037,150 @@ paths:
                     code: CAPTION_TOO_LONG
                     message: Caption tối đa 50 ký tự.
                     requestId: req_28
+                expired:
+                  value:
+                    code: LOCATION_VERIFICATION_EXPIRED
+                    message: Vị trí đã quá cũ. Hãy xác minh lại.
+                    requestId: req_example
+                invalidToken:
+                  value:
+                    code: LOCATION_VERIFICATION_INVALID
+                    message: Kết quả xác minh không hợp lệ.
+                    requestId: req_example
+                photoRequired:
+                  value:
+                    code: PHOTO_REQUIRED
+                    message: Cần có ảnh để đăng Moment.
+                    requestId: req_example
+                validation:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: Dữ liệu đăng Moment không hợp lệ.
+                    requestId: req_example
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-05
+  /moment-publications/{idempotencyKey}:
+    delete:
+      tags:
+        - Moments
+      summary: Hủy lượt đăng Moment chưa commit
+      description: |
+        Hủy lượt đăng chưa được công bố bằng Idempotency-Key
+        của yêu cầu đăng Moment.
+        Trả cancelled nếu hủy thành công hoặc published
+        nếu Moment đã được công bố.
+        Không ảnh hưởng đến check-in và Moment đã có trước đó.
+      operationId: cancelMomentPublication
+      parameters:
+        - name: idempotencyKey
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Đã xác định kết quả hủy hoặc công bố.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MomentPublicationCancellation'
+              examples:
+                cancelled:
+                  value:
+                    status: cancelled
+                published:
+                  value:
+                    status: published
+                    publication:
+                      checkin:
+                        id: chk_01HZX4A2
+                        venue:
+                          id: ven_01HZX3K9
+                          name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                          category: cafe
+                        startedAt: '2026-11-18T09:15:00Z'
+                        activeMomentCount: 1
+                      moment:
+                        id: mom_01HZX4A3
+                        photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
+                        caption: Cà phê đen và deadline
+                        venue:
+                          id: ven_01HZX3K9
+                          name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                          category: cafe
+                        publishedAt: '2026-11-18T09:15:00Z'
+                        expiresAt: '2026-11-18T11:15:00Z'
+                        status: active
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-05
   /moments/{momentId}:
     delete:
       tags:
         - Moments
       summary: Xóa một Moment của tôi
-      description: Xóa Moment của chính mình; check-in vẫn được giữ với activeMomentCount = 0. Người 
-        dùng có thể đăng Moment mới ngay. Like chưa Match hết hiệu lực; Match/Chat được giữ.
+      description: 'Xóa đúng Moment thuộc sở hữu người gọi; ảnh khác không đổi. Nếu còn Moment hợp lệ trong check-in
+        thì giữ check-in, quyền Discovery và Like đang chờ; nếu là Moment hợp lệ cuối thì kết thúc check-in, vô
+        hiệu Like chờ liên quan. Match/Chat được giữ. Moment đã hết hạn/xóa/ẩn của chính mình: cập nhật trạng thái
+        hiện tại, không tác động check-in mới; không có quyền hoặc không tồn tại trả 404.'
       operationId: deleteMoment
       parameters:
         - $ref: '#/components/parameters/MomentId'
       responses:
         '200':
-          description: Moment đã được gỡ; trạng thái check-in hiện tại.
+          description: Moment không còn hiển thị; trạng thái check-in hiện tại.
           content:
             application/json:
               schema:
-                type: object
-                required:
-                  - checkin
-                properties:
-                  checkin:
-                    $ref: '#/components/schemas/Checkin'
-              example:
-                checkin:
-                  id: chk_01HZX4A2
-                  venue:
-                    id: ven_01HZX3K9
-                    name: Highlands Coffee – Thư viện Tạ Quang Bửu
-                    category: cafe
-                  startedAt: '2026-11-18T09:15:00Z'
-                  activeMomentCount: 0
+                $ref: '#/components/schemas/CheckinStatus'
+              examples:
+                remaining:
+                  value:
+                    checkin:
+                      id: chk_01HZX4A2
+                      venue:
+                        id: ven_01HZX3K9
+                        name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                        category: cafe
+                      startedAt: '2026-11-18T09:15:00Z'
+                      activeMomentCount: 1
+                    restricted: false
+                    canDiscover: true
+                lastDeleted:
+                  value:
+                    checkin: null
+                    restricted: false
+                    canDiscover: false
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-06
   /discovery/deck:
     get:
       tags:
         - Discovery
       summary: Lấy Discovery Deck ẩn danh
-      description: Chỉ dành cho tài khoản có check-in với một Moment đang hiệu lực và không bị hạn chế.
-        Chỉ trả Moment còn hạn của người khác tại cùng địa điểm; lọc Like/Pass/Report đã xử lý và 
-        Block. Không tiết lộ danh tính hoặc vị trí chi tiết. Không có thẻ trả 200 data = []; không đủ 
-        điều kiện trả 403.
+      description: |
+        Lấy danh sách Moment còn hiệu lực của người khác
+        tại cùng địa điểm check-in.
+        Loại bỏ nội dung đã xử lý, bị ẩn, bị xóa hoặc
+        không đủ quyền truy cập.
+        Hỗ trợ phân trang và phân biệt trạng thái chưa có
+        Moment với trạng thái đã xem hết Moment.
       operationId: getDiscoveryDeck
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -824,21 +1205,32 @@ paths:
                           category: cafe
                         publishedAt: '2026-11-18T09:40:00Z'
                         expiresAt: '2026-11-18T11:40:00Z'
+                        viewerHasLiked: false
                     page:
                       limit: 20
                       hasMore: false
-                      nextCursor:
+                      nextCursor: null
+                    emptyReason: null
                 emptyDeck:
                   value:
                     data: []
                     page:
                       limit: 20
                       hasMore: false
-                      nextCursor:
+                      nextCursor: null
+                    emptyReason: no_other_moments
+                allSeen:
+                  value:
+                    data: []
+                    page:
+                      limit: 20
+                      hasMore: false
+                      nextCursor: null
+                    emptyReason: all_seen
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Chưa check-in, không còn Moment hợp lệ, hoặc tài khoản bị hạn chế
+          description: Không có check-in hợp lệ hoặc tài khoản bị hạn chế.
           content:
             application/json:
               schema:
@@ -854,22 +1246,26 @@ paths:
                     code: ACCOUNT_RESTRICTED
                     message: Tài khoản của bạn bị hạn chế đến hết thời gian pilot.
                     requestId: req_2a92
-                noActiveMoment:
-                  value:
-                    code: ACTIVE_MOMENT_REQUIRED
-                    message: Hãy đăng Moment mới để tiếp tục khám phá.
-                    requestId: req_34
         '500':
           $ref: '#/components/responses/InternalError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+      x-use-cases:
+        - UC-07
+        - UC-21
   /moments/{momentId}/reactions:
     post:
       tags:
         - Reactions
       summary: Like hoặc Pass một Moment
-      description: Like hướng tới tài khoản trong cặp check-in và chỉ được tạo khi hai bên đang có 
-        Moment hợp lệ tại cùng địa điểm. Hai Like đối ứng hợp lệ tạo một Match duy nhất. Like chưa 
-        thành Match hết hiệu lực khi Moment của một bên hết hạn, bị xóa/ẩn hoặc check-in bị hủy; không 
-        hồi sinh khi đăng lại. Pass chỉ áp dụng cho Moment đích.
+      description: |
+        Ghi nhận tương tác với Moment còn khả dụng tại
+        cùng địa điểm check-in.
+        - Like áp dụng cho tài khoản trong cặp check-in.
+        - Pass chỉ áp dụng cho Moment được chọn.
+        - Like đối ứng hợp lệ tạo một Mutual Match duy nhất.
+        - Like đang chờ hết hiệu lực khi check-in liên quan kết thúc.
+        - Không tự chuyển thẻ hoặc ghi Pass sau khi Like.
       operationId: reactToMoment
       parameters:
         - $ref: '#/components/parameters/MomentId'
@@ -897,7 +1293,8 @@ paths:
                   type: pass
       responses:
         '200':
-          description: Trạng thái hiện có được giữ nguyên (gọi lặp, hoặc đã Like/Match/Report)
+          description: Không tạo Like/Pass mới (đã tương tác, đã Like tài khoản hoặc đã Match); trả trạng thái hiện
+            tại.
           content:
             application/json:
               schema:
@@ -909,18 +1306,43 @@ paths:
                     matched: false
                     actionApplied: false
                     currentState: reported
-                    match:
+                    match: null
                 alreadyPassed:
                   value:
                     type: pass
                     matched: false
                     actionApplied: false
                     currentState: passed
+                    match: null
+                alreadyLiked:
+                  value:
+                    type: like
+                    matched: false
+                    actionApplied: false
+                    currentState: liked
+                    match: null
+                alreadyMatched:
+                  value:
+                    type: like
+                    matched: true
                     match:
+                      id: mat_01HZX6C7
+                      createdAt: '2026-11-18T09:52:10Z'
+                      partner:
+                        userId: usr_01HZW9Q2
+                        displayName: Khả Vân
+                        avatarUrl: https://cdn.flip.example.com/avatars/usr_01HZW9Q2.jpg
+                        bio: Sinh viên Bách Khoa
+                        interests:
+                          - cà phê
+                          - nhiếp ảnh
+                      lastMessage: null
+                    currentState: matched
+                    actionApplied: false
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true nghĩa là response
+                cũ được trả lại, không thực thi thêm.
               schema:
                 type: boolean
               example: true
@@ -936,7 +1358,7 @@ paths:
                   value:
                     type: like
                     matched: false
-                    match:
+                    match: null
                     currentState: liked
                     actionApplied: true
                 mutual:
@@ -955,44 +1377,79 @@ paths:
                         interests:
                           - cà phê
                           - nhiếp ảnh
-                      lastMessage:
+                      lastMessage: null
                     currentState: matched
                     actionApplied: true
                 pass:
                   value:
                     type: pass
                     matched: false
-                    match:
+                    match: null
                     currentState: passed
                     actionApplied: true
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true nghĩa là response
+                cũ được trả lại, không thực thi thêm.
               schema:
                 type: boolean
               example: true
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: Không đủ quyền Discovery/tương tác hoặc chưa được phép Match lại.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                checkin:
+                  value:
+                    code: CHECKIN_REQUIRED
+                    message: Bạn cần check-in hợp lệ.
+                    requestId: req_example
+                restricted:
+                  value:
+                    code: ACCOUNT_RESTRICTED
+                    message: Tài khoản bị hạn chế.
+                    requestId: req_example
+                rematch:
+                  value:
+                    code: REMATCH_NOT_ALLOWED
+                    message: Chỉ có thể kết nối lại khi cả hai đã bắt đầu check-in mới.
+                    requestId: req_example
         '409':
           $ref: '#/components/responses/IdempotencyConflict'
         '410':
-          $ref: '#/components/responses/Gone'
+          description: Moment không còn khả dụng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                unavailable:
+                  value:
+                    code: MOMENT_UNAVAILABLE
+                    message: Moment không còn khả dụng.
+                    requestId: req_example
         '422':
           $ref: '#/components/responses/ValidationError'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-09
+        - UC-21
   /moments/{momentId}/reports:
     post:
       tags:
         - Safety
       summary: Báo cáo một Moment
-      description: Báo cáo một Moment có thể truy cập; mỗi người chỉ được tính một lần. Hai người khác 
-        nhau đủ điều kiện cùng địa điểm báo cáo khiến Moment bị ẩn và tính một vi phạm. Ba Moment vi 
-        phạm dẫn tới hạn chế tài khoản đến hết pilot; đóng quyền đăng/check-in/Discovery, nhưng giữ 
-        Match/Chat hiện có.
+      description: |
+        Ghi nhận báo cáo từ người dùng đủ điều kiện Discovery.
+        - Mỗi người chỉ được báo cáo một lần trên mỗi Moment.
+        - Hai báo cáo hợp lệ từ hai người khác nhau làm ẩn Moment.
+        - Ba Moment vi phạm dẫn đến hạn chế tài khoản đến hết pilot.
+        - Match và Chat hiện có không bị ảnh hưởng bởi hạn chế này.
       operationId: reportMoment
       parameters:
         - $ref: '#/components/parameters/MomentId'
@@ -1024,8 +1481,8 @@ paths:
                 $ref: '#/components/schemas/ReportReceipt'
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true nghĩa là response
+                cũ được trả lại, không thực thi thêm.
               schema:
                 type: boolean
               example: true
@@ -1037,23 +1494,50 @@ paths:
                 $ref: '#/components/schemas/ReportReceipt'
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true nghĩa là response
+                cũ được trả lại, không thực thi thêm.
               schema:
                 type: boolean
               example: true
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: Không đủ quyền báo cáo Moment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                restricted:
+                  value:
+                    code: ACCOUNT_RESTRICTED
+                    message: Tài khoản bị hạn chế.
+                    requestId: req_report_01
+                checkin:
+                  value:
+                    code: CHECKIN_REQUIRED
+                    message: Cần check-in hợp lệ tại cùng địa điểm.
+                    requestId: req_report_02
         '409':
           $ref: '#/components/responses/IdempotencyConflict'
         '410':
-          $ref: '#/components/responses/Gone'
+          description: Moment không còn khả dụng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                unavailable:
+                  value:
+                    code: MOMENT_UNAVAILABLE
+                    message: Moment không còn khả dụng.
+                    requestId: req_example
         '422':
           $ref: '#/components/responses/ValidationError'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-08
   /matches:
     get:
       tags:
@@ -1075,6 +1559,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-11
   /matches/{matchId}:
     parameters:
       - $ref: '#/components/parameters/MatchId'
@@ -1097,12 +1583,18 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
       description: Lấy chi tiết Match đang hoạt động của người tham gia đã xác thực.
+      x-use-cases:
+        - UC-09
+        - UC-11
     delete:
       tags:
         - Safety
       summary: Kết thúc kết nối (Unmatch)
-      description: Unmatch chấm dứt kết nối và quyền Chat/hồ sơ qua kết nối đó cho cả hai bên. Không tự
-        tạo Block hoặc tự khôi phục Match. Chính sách Match lại sau Unmatch chưa được chốt.
+      description: Unmatch đóng đúng kết nối và quyền Chat/xem hồ sơ qua kết nối cũ cho cả hai, vô hiệu Like đang
+        chờ giữa hai bên; không tự Block và không tác động kết nối với người khác. Không cho tái kết nối khi một
+        trong hai chưa bắt đầu check-in mới sau Unmatch; khi cả hai có check-in mới có thể Discovery/Like nếu đủ
+        điều kiện và không Block. Gọi lại với matchId thuộc người gọi đã đóng trả 204; không tác động Match khác
+        hoặc Match mới.
       operationId: unmatch
       responses:
         '204':
@@ -1113,6 +1605,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-18
   /matches/{matchId}/messages:
     parameters:
       - $ref: '#/components/parameters/MatchId'
@@ -1120,8 +1614,8 @@ paths:
       tags:
         - Chat
       summary: Lấy tin nhắn
-      description: Lấy tin nhắn của Match đang hoạt động, mới nhất trước; hết hạn Moment/check-in không
-        kết thúc Chat.
+      description: Lấy tin nhắn của Match đang hoạt động, mới nhất trước; hết hạn Moment/check-in không kết thúc
+        Chat.
       operationId: listMessages
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -1143,21 +1637,33 @@ paths:
                 page:
                   limit: 20
                   hasMore: false
-                  nextCursor:
+                  nextCursor: null
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: Kết nối đã đóng hoặc không được phép gửi/xem.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                closed:
+                  value:
+                    code: CONNECTION_CLOSED
+                    message: Kết nối này đã kết thúc.
+                    requestId: req_example
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-11
     post:
       tags:
         - Chat
       summary: Gửi tin nhắn
-      description: Chỉ gửi khi Match đang hoạt động; tin nhắn phải có nội dung không rỗng. Retry cùng 
-        Idempotency-Key không tạo tin trùng. Không đặt giới hạn ký tự tối đa cho tin nhắn theo nghiệp vụ.
+      description: Chỉ gửi khi Match đang hoạt động; tin nhắn phải có nội dung không rỗng. Retry cùng Idempotency-Key
+        không tạo tin trùng. Không đặt giới hạn ký tự tối đa cho tin nhắn theo nghiệp vụ.
       operationId: sendMessage
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
@@ -1174,7 +1680,7 @@ paths:
                   type: string
                   minLength: 1
                   description: Bắt buộc có nội dung không rỗng; không giới hạn số ký tự theo nghiệp vụ.
-                  pattern: '\S'
+                  pattern: \S
             example:
               content: Hi, cà phê đen có ngon không?
       responses:
@@ -1186,31 +1692,54 @@ paths:
                 $ref: '#/components/schemas/Message'
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true nghĩa là response
+                cũ được trả lại, không thực thi thêm.
               schema:
                 type: boolean
               example: true
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: Kết nối đã đóng hoặc không được phép gửi/xem.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                closed:
+                  value:
+                    code: CONNECTION_CLOSED
+                    message: Kết nối này đã kết thúc.
+                    requestId: req_example
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/IdempotencyConflict'
         '422':
-          $ref: '#/components/responses/ValidationError'
+          description: Nội dung tin nhắn không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                empty:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: Tin nhắn không được để trống.
+                    requestId: req_example
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-11
   /matches/{matchId}/reports:
     post:
       tags:
         - Safety
       summary: Báo cáo người dùng trong Chat
-      description: Báo cáo người dùng trong Chat mà không tự Block, Unmatch hoặc cộng vi phạm Moment.
+      description: Ghi Report đối phương trong Chat; không tự Block, Unmatch hoặc cộng vi phạm Moment. Retry cùng
+        Idempotency-Key không tạo report trùng. Chỉ trả thành công khi đã ghi nhận.
       operationId: reportUserInChat
       parameters:
         - $ref: '#/components/parameters/MatchId'
@@ -1241,8 +1770,8 @@ paths:
                 $ref: '#/components/schemas/ReportReceipt'
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true nghĩa là response
+                cũ được trả lại, không thực thi thêm.
               schema:
                 type: boolean
               example: true
@@ -1256,13 +1785,14 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-12
   /notifications:
     get:
       tags:
         - Notifications
       summary: Danh sách thông báo trong ứng dụng
-      description: Liệt kê thông báo trong ứng dụng; Pass không tạo thông báo và không lộ danh tính 
-        trước Match.
+      description: Liệt kê thông báo trong ứng dụng; Pass không tạo thông báo và không lộ danh tính trước Match.
       operationId: listNotifications
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -1279,23 +1809,30 @@ paths:
                   - id: ntf_01HZX8E4
                     type: like
                     createdAt: '2026-11-18T09:50:00Z'
-                    readAt:
+                    readAt: null
                     text: Có người quan tâm bạn
                 page:
                   limit: 20
                   hasMore: false
-                  nextCursor:
+                  nextCursor: null
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-10
   /notifications/{notificationId}/open:
     post:
       tags:
         - Notifications
       summary: Mở nội dung đích của thông báo
-      description: Kiểm tra lại quyền đối với nội dung đích, đánh dấu đã đọc và trả mục điều hướng; 
-        đích không còn hiệu lực trả 410.
+      description: |
+        Kiểm tra quyền truy cập và trả dữ liệu điều hướng
+        tương ứng với loại thông báo.
+        Thông báo Like có thể mở Moment khác còn hợp lệ
+        của người gửi trong cùng check-in.
+        Chỉ mở Match và Chat còn hoạt động.
+        Trả 410 nếu nội dung đích không còn khả dụng.
       operationId: openNotification
       parameters:
         - name: notificationId
@@ -1317,36 +1854,113 @@ paths:
                     moment:
                       id: mom_01HZX5B7
                       photoUrl: https://cdn.flip.example.com/moments/mom_01HZX5B7.jpg
-                      caption:
+                      caption: null
                       venue:
                         id: ven_01HZX3K9
                         name: Highlands Coffee – Thư viện Tạ Quang Bửu
                         category: cafe
                       publishedAt: '2026-11-18T09:58:00Z'
                       expiresAt: '2026-11-18T11:58:00Z'
+                      viewerHasLiked: false
                 chat:
                   value:
                     kind: chat
                     matchId: mat_01HZX6C7
+                discovery:
+                  value:
+                    kind: discovery
+                expiredRemaining:
+                  value:
+                    kind: expired_moment
+                    expiredMoment:
+                      id: mom_01HZX4A3
+                      photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
+                      caption: Cà phê đen và deadline
+                      venue:
+                        id: ven_01HZX3K9
+                        name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                        category: cafe
+                      publishedAt: '2026-11-18T09:15:00Z'
+                      expiresAt: '2026-11-18T11:15:00Z'
+                      status: expired
+                    checkinStatus:
+                      checkin:
+                        id: chk_01HZX4A2
+                        venue:
+                          id: ven_01HZX3K9
+                          name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                          category: cafe
+                        startedAt: '2026-11-18T09:15:00Z'
+                        activeMomentCount: 1
+                      restricted: false
+                      canDiscover: true
+                expiredLast:
+                  value:
+                    kind: expired_moment
+                    expiredMoment:
+                      id: mom_01HZX4A3
+                      photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
+                      caption: Cà phê đen và deadline
+                      venue:
+                        id: ven_01HZX3K9
+                        name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                        category: cafe
+                      publishedAt: '2026-11-18T09:15:00Z'
+                      expiresAt: '2026-11-18T11:15:00Z'
+                      status: expired
+                    checkinStatus:
+                      checkin: null
+                      restricted: false
+                      canDiscover: false
+                postPrompt:
+                  value:
+                    kind: post_prompt
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: Không đủ quyền Discovery hoặc tài khoản bị hạn chế.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                checkin:
+                  value:
+                    code: CHECKIN_REQUIRED
+                    message: Hãy check-in để tiếp tục khám phá.
+                    requestId: req_example
+                restricted:
+                  value:
+                    code: ACCOUNT_RESTRICTED
+                    message: Tài khoản bị hạn chế.
+                    requestId: req_example
         '404':
           $ref: '#/components/responses/NotFound'
         '410':
-          $ref: '#/components/responses/Gone'
+          description: Đích không còn khả dụng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                target:
+                  value:
+                    code: TARGET_UNAVAILABLE
+                    message: Nội dung của thông báo không còn khả dụng.
+                    requestId: req_example
         '500':
           $ref: '#/components/responses/InternalError'
+      x-use-cases:
+        - UC-10
   /blocks:
     post:
       tags:
         - Safety
       summary: Chặn người dùng
-      description: Chặn đối phương từ Match hoặc Moment đang được xem trong Discovery. Server chỉ chấp 
-        nhận momentId còn được người gọi truy cập trong Discovery; không tiết lộ userId trước Match. 
-        Block đóng kết nối và cấm Discovery, Like, Match, Chat giữa hai tài khoản, bao gồm các check-in
-        về sau. Chưa có Unblock trong MVP.
+      description: Chặn tài khoản đối phương đã xác định thông qua matchId thuộc người gọi (UC-13); vẫn cho chặn
+        nếu Match vừa kết thúc sau khi mở hộp thoại. Block đóng kết nối và vô hiệu Like chờ giữa hai bên; ngăn xem
+        hồ sơ qua kết nối cũ, Discovery, Like, Match và Chat qua mọi check-in. Không ảnh hưởng kết nối khác. Gọi
+        lặp không tạo Block trùng; chưa có Unblock trong MVP.
       operationId: blockUser
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1355,30 +1969,18 @@ paths:
         content:
           application/json:
             schema:
-              oneOf:
-                - type: object
-                  required:
-                    - matchId
-                  additionalProperties: false
-                  properties:
-                    matchId:
-                      type: string
-                      minLength: 1
-                - type: object
-                  required:
-                    - momentId
-                  additionalProperties: false
-                  properties:
-                    momentId:
-                      type: string
-                      minLength: 1
+              type: object
+              required:
+                - matchId
+              properties:
+                matchId:
+                  type: string
+                  minLength: 1
+              additionalProperties: false
             examples:
               fromMatch:
                 value:
                   matchId: mat_01HZX6C7
-              fromDiscovery:
-                value:
-                  momentId: mom_01HZX5B1
       responses:
         '200':
           description: Đã chặn từ trước
@@ -1388,8 +1990,8 @@ paths:
                 $ref: '#/components/schemas/BlockReceipt'
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true nghĩa là response
+                cũ được trả lại, không thực thi thêm.
               schema:
                 type: boolean
               example: true
@@ -1401,8 +2003,8 @@ paths:
                 $ref: '#/components/schemas/BlockReceipt'
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true nghĩa là response
+                cũ được trả lại, không thực thi thêm.
               schema:
                 type: boolean
               example: true
@@ -1417,15 +2019,29 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: Không được phép thực hiện thao tác.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                closed:
+                  value:
+                    code: CONNECTION_CLOSED
+                    message: Không thể xác định đối phương từ kết nối này.
+                    requestId: req_example
+      x-use-cases:
+        - UC-13
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: "`Authorization: Bearer <accessToken>`. Hết hạn → `401 TOKEN_EXPIRED`; client gọi `/auth/refresh`
-        rồi thử lại.\n"
+      description: '`Authorization: Bearer <accessToken>`. Hết hạn → `401 TOKEN_EXPIRED`; client gọi `/auth/refresh`
+        rồi thử lại.
+
+        '
   parameters:
     Limit:
       name: limit
@@ -1479,16 +2095,6 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
           examples:
-            otpInvalid:
-              value:
-                code: OTP_INVALID
-                message: Mã OTP không đúng.
-                requestId: req_01
-            otpExpired:
-              value:
-                code: OTP_EXPIRED
-                message: Mã OTP đã hết hạn. Hãy gửi lại mã.
-                requestId: req_02
             tokenExpired:
               value:
                 code: TOKEN_EXPIRED
@@ -1499,11 +2105,6 @@ components:
                 code: UNAUTHENTICATED
                 message: Cần đăng nhập để tiếp tục.
                 requestId: req_04
-            refreshTokenInvalid:
-              value:
-                code: REFRESH_TOKEN_INVALID
-                message: Phiên đăng nhập không hợp lệ.
-                requestId: req_25
     Forbidden:
       description: Đã xác thực nhưng không được phép
       content:
@@ -1526,11 +2127,6 @@ components:
                 code: CONNECTION_CLOSED
                 message: Kết nối này đã kết thúc.
                 requestId: req_07
-            momentRequired:
-              value:
-                code: ACTIVE_MOMENT_REQUIRED
-                message: Bạn cần đăng Moment còn hạn để khám phá.
-                requestId: req_34
     NotFound:
       description: Không tìm thấy (hoặc không có quyền biết là có tồn tại)
       content:
@@ -1559,45 +2155,15 @@ components:
                 message: Nội dung của thông báo này không còn khả dụng.
                 requestId: req_10
     ValidationError:
-      description: Dữ liệu không hợp lệ hoặc vi phạm quy tắc nghiệp vụ.
+      description: Dữ liệu không hợp lệ.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-          examples:
-            captionTooLong:
-              value:
-                code: CAPTION_TOO_LONG
-                message: Caption tối đa 50 ký tự.
-                requestId: req_12
-            photoRequired:
-              value:
-                code: PHOTO_REQUIRED
-                message: Cần có ảnh để đăng khoảnh khắc.
-                requestId: req_13
-            locationUnavailable:
-              value:
-                code: LOCATION_UNAVAILABLE
-                message: Không lấy được vị trí. Ảnh không được đăng.
-                requestId: req_14
-            accuracy:
-              value:
-                code: LOCATION_ACCURACY_INSUFFICIENT
-                message: Vị trí chưa đủ chính xác. Hãy thử lại.
-                requestId: req_15
-            validation:
-              value:
-                code: VALIDATION_ERROR
-                message: Dữ liệu không hợp lệ.
-                details:
-                  - field: phone
-                    issue: sai định dạng
-                requestId: req_17
-            venueOutOfRange:
-              value:
-                code: VENUE_OUT_OF_RANGE
-                message: Địa điểm ngoài bán kính 150 m.
-                requestId: req_26
+          example:
+            code: VALIDATION_ERROR
+            message: Dữ liệu không hợp lệ.
+            requestId: req_example
     PayloadTooLarge:
       description: File vượt giới hạn dung lượng do hệ thống cấu hình.
       content:
@@ -1699,11 +2265,17 @@ components:
             - INTERNAL_ERROR
             - IDEMPOTENCY_KEY_REUSED
             - REFRESH_TOKEN_INVALID
-            - ACTIVE_MOMENT_EXISTS
             - VENUE_OUT_OF_RANGE
             - REFRESH_TOKEN_EXPIRED
             - VENUE_SWITCH_CONFIRMATION_REQUIRED
-            - ACTIVE_MOMENT_REQUIRED
+            - DISPLAY_NAME_REQUIRED
+            - LOCATION_VERIFICATION_EXPIRED
+            - LOCATION_VERIFICATION_INVALID
+            - LOCATION_VERIFICATION_USED
+            - VENUE_SWITCH_NOT_ALLOWED
+            - CHECKIN_CHANGED
+            - PUBLICATION_CANCELLED
+            - REMATCH_NOT_ALLOWED
         message:
           type: string
           description: Thông điệp hiển thị được cho người dùng
@@ -1762,8 +2334,7 @@ components:
         refreshExpiresAt:
           type: string
           format: date-time
-          description: Thời điểm phiên hết hạn nếu không refresh thành công thêm; được gia hạn 14 ngày 
-            mỗi lần refresh.
+          description: Thời điểm phiên hết hạn nếu không refresh thành công thêm; được gia hạn 14 ngày mỗi lần refresh.
       example:
         accessToken: <access-token>
         refreshToken: <refresh-token>
@@ -1781,12 +2352,16 @@ components:
               $ref: '#/components/schemas/Me'
             isNewAccount:
               type: boolean
-              description: '`true` thì client mở UC-16 (Thiết lập hồ sơ ban đầu)'
+              description: 'true: mở Welcome (UC-17); false: khôi phục tab gần nhất hoặc Welcome phù hợp. Không
+                tự lấy GPS hoặc tạo check-in.'
     UpdateProfile:
       type: object
       properties:
         displayName:
           type: string
+          minLength: 1
+          maxLength: 50
+          pattern: \S
         bio:
           type: string
           nullable: true
@@ -1794,6 +2369,11 @@ components:
           type: array
           items:
             type: string
+        lookingFor:
+          type: string
+          nullable: true
+          description: Nội dung “Đang tìm” trên hồ sơ; chỉ chủ tài khoản hoặc người có Match đang hoạt động được
+            xem.
     Me:
       type: object
       required:
@@ -1829,16 +2409,22 @@ components:
         createdAt:
           type: string
           format: date-time
+        lookingFor:
+          type: string
+          nullable: true
+          description: Nội dung “Đang tìm” trên hồ sơ; chỉ chủ tài khoản hoặc người có Match đang hoạt động được
+            xem.
       example:
         id: usr_01HZW8AA
         displayName: Nhi
-        avatarUrl:
+        avatarUrl: null
         bio: Thích cà phê và đọc sách
         interests:
           - cà phê
           - đọc sách
         status: active
         createdAt: '2026-11-18T09:00:00Z'
+        lookingFor: Bạn học cùng và trò chuyện
     Partner:
       type: object
       description: Hồ sơ chỉ được xem sau khi Match.
@@ -1861,6 +2447,12 @@ components:
           type: array
           items:
             type: string
+        lookingFor:
+          type: string
+          nullable: true
+          description: Nội dung “Đang tìm” trên hồ sơ; chỉ chủ tài khoản hoặc người có Match đang hoạt động được
+            xem.
+      additionalProperties: false
     Venue:
       type: object
       required:
@@ -1885,6 +2477,10 @@ components:
       required:
         - venue
         - distanceMeters
+        - isCurrent
+        - eligible
+        - verificationToken
+        - verificationExpiresAt
       properties:
         venue:
           $ref: '#/components/schemas/Venue'
@@ -1896,10 +2492,26 @@ components:
           minimum: 0
           maximum: 150
           description: Khoảng cách từ vị trí GPS hiện tại đến địa điểm, tính bằng mét.
+        eligible:
+          type: boolean
+          description: true khi địa điểm đủ điều kiện để đăng cho lượt này.
+        verificationToken:
+          type: string
+          nullable: true
+          description: Opaque token do server cấp, chỉ có khi eligible=true; gắn với tài khoản, địa điểm, mẫu GPS
+            và bối cảnh check-in.
+        verificationExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Thời điểm hết hạn xác minh, tính từ capturedAt; null nếu không đủ điều kiện.
+      description: Nếu eligible=false thì verificationToken và verificationExpiresAt đều null; không dùng để đăng.
+        Khi eligible=true cả hai trường phải có giá trị.
     Checkin:
       type: object
-      description: Check-in được lưu cho đến khi người dùng hủy hoặc chuyển sang địa điểm khác bằng một
-        lần đăng Moment thành công. Có thể chưa có Moment hiệu lực.
+      description: Một check-in hiện tại duy nhất mỗi tài khoản; hợp lệ khi còn ít nhất một Moment active và chưa
+        kết thúc. Khi Moment hợp lệ cuối hết hạn, bị xóa hoặc ẩn, hoặc khi hủy/chuyển thành công/bị hạn chế, check-in
+        kết thúc. Không có hạn chung; startedAt không đổi khi đăng thêm cùng địa điểm.
       required:
         - id
         - venue
@@ -1916,9 +2528,9 @@ components:
           description: Mốc bắt đầu từ lần đăng đầu tiên
         activeMomentCount:
           type: integer
-          minimum: 0
-          maximum: 1
-          description: 0 khi Moment đã hết hạn hoặc bị xóa; 1 khi có Moment hiệu lực.
+          minimum: 1
+          description: Số Moment còn hiệu lực của check-in hiện tại; có thể lớn hơn 1. Không có giới hạn tối đa
+            được chốt trong UC.
     CheckinStatus:
       type: object
       required:
@@ -1932,12 +2544,15 @@ components:
             - type: object
               nullable: true
               enum:
-                - 
+                - null
         restricted:
           type: boolean
         canDiscover:
           type: boolean
-          description: Chỉ true khi check-in có một Moment còn hạn và tài khoản không bị hạn chế.
+          description: true khi checkin khác null và restricted=false. Nếu restricted=true hoặc không còn Moment
+            hợp lệ, checkin=null và canDiscover=false.
+      description: Trạng thái hiện tại do server tính theo thời gian và dữ liệu mới nhất; đọc trạng thái không yêu
+        cầu GPS. Không trả check-in đã kết thúc.
     MyMoment:
       type: object
       required:
@@ -1984,16 +2599,19 @@ components:
           $ref: '#/components/schemas/Checkin'
         moment:
           $ref: '#/components/schemas/MyMoment'
-      description: checkin là check-in mới hoặc check-in hiện có ở cùng địa điểm.
+      description: checkin là trạng thái ngay sau commit; moment vừa công bố có expiresAt = publishedAt + 2 giờ.
+        Replay có thể trả snapshot cũ; GET /checkins/current để đồng bộ trạng thái mới.
     Card:
       type: object
-      description: Moment ẩn danh; không có danh tính tác giả hoặc tọa độ chi tiết.
+      description: Moment ẩn danh; không chứa tên, avatar, userId, hồ sơ tác giả hay tọa độ chi tiết. Ảnh do người
+        dùng đăng vẫn có thể chứa thông tin nhận diện.
       required:
         - id
         - photoUrl
         - venue
         - publishedAt
         - expiresAt
+        - viewerHasLiked
       properties:
         id:
           type: string
@@ -2012,11 +2630,17 @@ components:
         expiresAt:
           type: string
           format: date-time
+        viewerHasLiked:
+          type: boolean
+          description: Người xem đã Like tài khoản này trong cặp check-in hiện tại; không tiết lộ ID tác giả. Không
+            tự coi thẻ khác là đã Pass/Report.
+      additionalProperties: false
     DeckPage:
       type: object
       required:
         - data
         - page
+        - emptyReason
       properties:
         data:
           type: array
@@ -2024,6 +2648,16 @@ components:
             $ref: '#/components/schemas/Card'
         page:
           $ref: '#/components/schemas/PageInfo'
+        emptyReason:
+          type: string
+          nullable: true
+          enum:
+            - null
+            - no_other_moments
+            - all_seen
+          description: null khi có thẻ hoặc còn trang; no_other_moments khi không có Moment đủ điều kiện của người
+            khác trước lọc tương tác; all_seen khi đã xử lý hết hoặc đã duyệt hết các thẻ trong lượt phân trang.
+            Chỉ dùng khi data rỗng và hasMore=false.
     ReactionResult:
       type: object
       required:
@@ -2039,16 +2673,18 @@ components:
             - pass
         matched:
           type: boolean
+          description: true khi trả kết nối đang hoạt động; không đồng nghĩa vừa tạo Match.
         match:
           oneOf:
             - $ref: '#/components/schemas/Match'
             - type: object
               nullable: true
               enum:
-                - 
+                - null
         actionApplied:
           type: boolean
-          description: true nếu request này tạo reaction mới; false nếu không thay đổi trạng thái.
+          description: true nếu tạo Like cấp tài khoản hoặc Pass mới; false khi giữ reaction đã có. Ghi nhận thẻ
+            đã xử lý do Like tài khoản đã có không tạo Like mới.
         currentState:
           type: string
           enum:
@@ -2056,7 +2692,8 @@ components:
             - passed
             - reported
             - matched
-          description: Trạng thái tương tác đã ghi nhận của Moment.
+          description: Trạng thái tương tác trả cho thẻ; liked/matched phản ánh Like cấp tài khoản/kết nối, passed/reported
+            áp dụng cho riêng Moment.
     ReportReceipt:
       type: object
       required:
@@ -2088,7 +2725,7 @@ components:
             - type: object
               nullable: true
               enum:
-                - 
+                - null
     MatchPage:
       type: object
       required:
@@ -2160,7 +2797,7 @@ components:
             - moment_expired
         text:
           type: string
-          description: Không chứa danh tính trước Match
+          description: Không chứa tên, avatar, hồ sơ, userId hay vị trí chi tiết của đối phương trước Match.
         createdAt:
           type: string
           format: date-time
@@ -2181,7 +2818,8 @@ components:
         page:
           $ref: '#/components/schemas/PageInfo'
     NotificationTarget:
-      description: Dữ liệu điều hướng theo loại thông báo.
+      description: Đích điều hướng sau khi server xác minh; expired_moment có trạng thái check-in hiện tại để UI
+        chọn tiếp tục Discovery hoặc đăng mới. post_prompt chỉ dùng khi được phép đăng nhưng chưa có check-in.
       oneOf:
         - type: object
           required:
@@ -2221,6 +2859,7 @@ components:
           required:
             - kind
             - expiredMoment
+            - checkinStatus
           additionalProperties: false
           properties:
             kind:
@@ -2229,6 +2868,8 @@ components:
                 - expired_moment
             expiredMoment:
               $ref: '#/components/schemas/MyMoment'
+            checkinStatus:
+              $ref: '#/components/schemas/CheckinStatus'
         - type: object
           required:
             - kind
@@ -2249,3 +2890,27 @@ components:
         createdAt:
           type: string
           format: date-time
+    MomentPublicationCancellation:
+      description: Kết quả phân xử hủy và công bố nguyên tử.
+      oneOf:
+        - type: object
+          required:
+            - status
+          properties:
+            status:
+              type: string
+              enum:
+                - cancelled
+          additionalProperties: false
+        - type: object
+          required:
+            - status
+            - publication
+          properties:
+            status:
+              type: string
+              enum:
+                - published
+            publication:
+              $ref: '#/components/schemas/CreateMomentResponse'
+          additionalProperties: false
