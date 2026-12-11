@@ -1,8 +1,20 @@
 openapi: 3.0.3
 info:
   title: Flip API
-  version: 0.5.1
-  description: REST API for Flip.
+  version: 0.6.0
+  description: |
+    REST API for Flip, đồng bộ với docs/Use_Case_Scenarios.md (mục 5.1 và UC-01 → UC-22).
+
+    Ngưỡng nghiệp vụ đã chốt (5.1.D):
+    - Địa điểm được xác minh khi khoảng cách geofence ≤ 150 m và độ chính xác GPS ≤ 50 m.
+    - Kết quả xác minh vị trí dùng cho một lượt đăng, hợp lệ tối đa 5 phút kể từ lúc lấy vị trí.
+    - Ảnh Moment: JPEG, PNG, WebP; tối đa 10 MiB (10 485 760 byte).
+    - Caption (mood) tùy chọn, tối đa 50 ký tự. Biệt danh 2–30 ký tự, giới thiệu 0–160 ký tự, sở thích tối đa 5 mục.
+    - OTP hết hạn khi now ≥ thời điểm phát + 30 giây. Mỗi Moment hết hạn khi now ≥ publishedAt + 2 giờ.
+    - Mọi phép so sánh thời gian dùng UTC của server; client hiển thị theo múi giờ thiết bị.
+
+    Check-in hợp lệ khi chưa bị hủy và còn ít nhất một Moment hợp lệ; check-in không còn Moment hợp lệ
+    được coi như không có check-in hiện tại.
 servers:
   - url: http://localhost:8080/v1
     description: Development
@@ -26,7 +38,10 @@ paths:
       tags:
         - Auth
       summary: Gửi OTP tới số điện thoại
-      description: Yêu cầu gửi mã OTP 6 chữ số; không tiết lộ tài khoản đã tồn tại hay chưa.
+      description: Yêu cầu gửi mã OTP 6 chữ số (UC-01 bước 2–3, UC-15 bước 1–2); không tiết lộ tài
+        khoản đã tồn tại hay chưa. Khi đăng ký, client gửi kèm displayName để server kiểm tra trước; dữ
+        liệu không hợp lệ thì trả 422 và chưa gửi OTP. OTP hết hạn khi now ≥ thời điểm phát + 30 giây;
+        chỉ được gửi lại sau 30 giây.
       operationId: requestOtp
       security: []
       requestBody:
@@ -40,11 +55,19 @@ paths:
               properties:
                 phone:
                   $ref: '#/components/schemas/Phone'
-            example:
-              phone: '+84901234567'
+                displayName:
+                  $ref: '#/components/schemas/DisplayName'
+            examples:
+              register:
+                value:
+                  phone: '+84901234567'
+                  displayName: Nhi
+              login:
+                value:
+                  phone: '+84901234567'
       responses:
         '202':
-          description: Hệ thống đã chấp nhận yêu cầu gửi OTP; chưa đảm bảo SMS đã được giao tới điện 
+          description: Hệ thống đã chấp nhận yêu cầu gửi OTP; chưa đảm bảo SMS đã được giao tới điện
             thoại
           content:
             application/json:
@@ -57,23 +80,37 @@ paths:
                   expiresAt:
                     type: string
                     format: date-time
+                    description: Thời điểm phát OTP + 30 giây (UTC server).
                   resendAvailableAt:
                     type: string
                     format: date-time
-                    description: Thời điểm nút "Gửi lại" khả dụng
+                    description: Thời điểm nút "Gửi lại" khả dụng (thời điểm phát + 30 giây).
               example:
-                expiresAt: '2026-11-18T09:05:00Z'
-                resendAvailableAt: '2026-11-18T09:01:00Z'
+                expiresAt: '2026-11-18T09:00:30Z'
+                resendAvailableAt: '2026-11-18T09:00:30Z'
         '422':
-          description: Số điện thoại không hợp lệ.
+          description: Số điện thoại hoặc biệt danh không hợp lệ; chưa gửi OTP.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-              example:
-                code: VALIDATION_ERROR
-                message: Số điện thoại phải đúng định dạng quốc tế E.164.
-                requestId: req_validation_01
+              examples:
+                phone:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: Số điện thoại phải đúng định dạng quốc tế E.164.
+                    details:
+                      - field: phone
+                        issue: sai định dạng
+                    requestId: req_validation_01
+                displayName:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: Biệt danh dài 2–30 ký tự.
+                    details:
+                      - field: displayName
+                        issue: phải dài 2–30 ký tự
+                    requestId: req_validation_03
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
@@ -83,8 +120,11 @@ paths:
       tags:
         - Auth
       summary: Xác minh OTP, đăng ký hoặc đăng nhập
-      description: Xác minh mã OTP 6 chữ số; trả 200 khi đăng nhập và 201 khi tạo tài khoản mới. Phiên 
-        được duy trì bằng refresh token rotation và thời gian không hoạt động 14 ngày.
+      description: Xác minh mã OTP 6 chữ số; trả 200 khi đăng nhập tài khoản đã có (UC-15) và 201 khi
+        tạo tài khoản mới (UC-01). Số điện thoại đã gắn với tài khoản thì đăng nhập tài khoản đó, không
+        tạo bản sao. OTP sai hoặc đã hết hạn (now ≥ thời điểm phát + 30 giây) trả 401 và không tạo tài
+        khoản. Không tự lấy GPS hoặc tạo check-in. Phiên được duy trì bằng refresh token rotation và
+        thời gian không hoạt động 14 ngày.
       operationId: verifyOtp
       security: []
       requestBody:
@@ -108,8 +148,9 @@ paths:
                   maxLength: 6
                   example: '012345'
                 displayName:
-                  type: string
-                  description: Bắt buộc khi đăng ký mới
+                  allOf:
+                    - $ref: '#/components/schemas/DisplayName'
+                  description: Bắt buộc khi đăng ký mới (2–30 ký tự); bỏ qua khi đăng nhập.
                 deviceId:
                   type: string
             example:
@@ -174,8 +215,10 @@ paths:
       tags:
         - Auth
       summary: Đăng ký/đăng nhập bằng Apple, Google hoặc Facebook
-      description: Đăng nhập bằng ID token của Apple/Google hoặc access token Facebook đã được xác 
-        minh. Phiên được duy trì bằng refresh token rotation và thời gian không hoạt động 14 ngày.
+      description: Đăng nhập bằng ID token của Apple/Google hoặc access token Facebook đã được xác
+        minh. Tài khoản mới thì tạo tài khoản (201); phương thức đã gắn với tài khoản có sẵn thì đăng
+        nhập tài khoản đó (200), không tạo bản sao. Hủy xác thực hoặc dịch vụ lỗi không tạo tài khoản.
+        Phiên được duy trì bằng refresh token rotation và thời gian không hoạt động 14 ngày.
       operationId: socialAuth
       security: []
       requestBody:
@@ -203,7 +246,7 @@ paths:
                       type: string
                       minLength: 1
                     displayName:
-                      type: string
+                      $ref: '#/components/schemas/DisplayName'
                 - type: object
                   required:
                     - provider
@@ -222,7 +265,7 @@ paths:
                       type: string
                       minLength: 1
                     displayName:
-                      type: string
+                      $ref: '#/components/schemas/DisplayName'
             examples:
               google:
                 value:
@@ -338,7 +381,8 @@ paths:
       summary: Đăng xuất
       description: Thu hồi đúng phiên ứng với refreshToken, không thu hồi các thiết bị khác. Gọi lặp 
         khi phiên đã thu hồi vẫn trả 204. Khi offline client xóa phiên cục bộ và đồng bộ việc thu hồi 
-        từ xa khi có kết nối. Không ảnh hưởng Moment, Check-in, Match hoặc Chat.
+        từ xa khi có kết nối (UC-20). Không hủy check-in, không xóa, gia hạn hoặc reset Moment; Moment
+        vẫn hết hạn theo thời điểm riêng. Không ảnh hưởng Match hoặc Chat.
       operationId: logout
       security: []
       requestBody:
@@ -383,7 +427,10 @@ paths:
       tags:
         - Profile
       summary: Cập nhật hồ sơ (thiết lập ban đầu hoặc chỉnh sửa)
-      description: Cập nhật hồ sơ nguyên tử; lỗi dữ liệu hoặc tải avatar không ghi đè một phần.
+      description: Cập nhật hồ sơ nguyên tử (UC-14); chỉ trường được gửi mới thay đổi. Biệt danh 2–30
+        ký tự, giới thiệu 0–160 ký tự, sở thích tối đa 5 mục; "Đang tìm" (lookingFor) theo các lựa chọn
+        trên UI. Dữ liệu không hợp lệ trả 422 chỉ rõ trường cần sửa; lỗi dữ liệu hoặc tải avatar không
+        ghi đè một phần hồ sơ.
       operationId: updateMe
       requestBody:
         required: true
@@ -398,6 +445,7 @@ paths:
                 - cà phê
                 - sách
                 - chụp ảnh
+              lookingFor: Bạn cà phê
           multipart/form-data:
             schema:
               allOf:
@@ -427,10 +475,22 @@ paths:
     get:
       tags:
         - Venues
-      summary: Liệt kê địa điểm trong bán kính 150 m
-      description: Yêu cầu vị trí hiện tại (latitude, longitude, accuracy); chỉ trả địa điểm có khoảng 
-        cách từ GPS đến tọa độ địa điểm không quá 150 m. q chỉ lọc trong phạm vi này. Không thể chọn 
-        địa điểm ngoài bán kính.
+      summary: Liệt kê địa điểm xác minh được quanh vị trí GPS mới
+      description: |
+        UC-03. Client chỉ gọi sau khi người dùng bấm **Check-in ngay** hoặc **Đăng thêm Moment** và đã lấy
+        GPS mới; mở lại app không gọi endpoint này. Gọi endpoint không tạo hay thay đổi check-in.
+
+        Địa điểm được xác minh khi khoảng cách geofence ≤ 150 m và accuracy ≤ 50 m. Thiếu accuracy hoặc
+        accuracy > 50 m trả 422 `LOCATION_ACCURACY_INSUFFICIENT` (yêu cầu lấy vị trí mới). Chỉ trả các
+        địa điểm đã xác minh; địa điểm ngoài phạm vi không được chọn để đăng. `q` chỉ lọc trong phạm vi
+        này; tìm thủ công không thay thế xác minh GPS.
+
+        Client giữ lại bộ (latitude, longitude, accuracy, capturedAt) của lần lấy vị trí này làm kết quả
+        xác minh cho một lượt đăng và gửi lại nguyên vẹn trong `POST /moments`. Kết quả này hợp lệ tối đa
+        5 phút kể từ `capturedAt`.
+
+        `isCurrent = true` đánh dấu địa điểm của check-in hợp lệ hiện tại (luồng Đăng thêm Moment). Chọn
+        địa điểm khác khi đang có check-in thì client cảnh báo trước khi chuyển (quy tắc A.7).
       operationId: listVenues
       parameters:
         - name: latitude
@@ -451,7 +511,7 @@ paths:
           required: true
         - name: accuracy
           in: query
-          description: Độ chính xác GPS hiện tại do thiết bị báo cáo (mét).
+          description: Độ chính xác GPS hiện tại do thiết bị báo cáo (mét). Phải ≤ 50 m.
           schema:
             type: number
             minimum: 0
@@ -465,7 +525,7 @@ paths:
         - $ref: '#/components/parameters/Cursor'
       responses:
         '200':
-          description: Các địa điểm cách vị trí hiện tại không quá 150 m (có thể rỗng).
+          description: Các địa điểm đã xác minh, cách vị trí hiện tại không quá 150 m (có thể rỗng).
           content:
             application/json:
               schema:
@@ -495,7 +555,25 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '422':
-          $ref: '#/components/responses/ValidationError'
+          description: Tọa độ không hợp lệ hoặc độ chính xác GPS thiếu/vượt 50 m.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                accuracy:
+                  value:
+                    code: LOCATION_ACCURACY_INSUFFICIENT
+                    message: Vị trí chưa đủ chính xác. Hãy thử lại.
+                    requestId: req_15
+                validation:
+                  value:
+                    code: VALIDATION_ERROR
+                    message: Dữ liệu không hợp lệ.
+                    details:
+                      - field: latitude
+                        issue: bắt buộc, từ -90 đến 90
+                    requestId: req_16
         '500':
           $ref: '#/components/responses/InternalError'
   /checkins/current:
@@ -503,8 +581,10 @@ paths:
       tags:
         - Check-ins
       summary: Trạng thái check-in hiện tại
-      description: Trả check-in được giữ lại kể cả khi Moment hết hạn/bị xóa (activeMomentCount = 0). 
-        checkin = null nếu chưa từng check-in hoặc đã chủ động hủy.
+      description: Trả check-in hợp lệ hiện tại (UC-22). Chỉ đọc trạng thái; không lấy GPS, không mở
+        camera, không tạo check-in. Check-in hợp lệ khi chưa bị hủy và còn ít nhất một Moment hợp lệ;
+        khi mọi Moment đã hết hạn/bị xóa/bị gỡ thì check-in kết thúc và trả checkin = null (tương đương
+        không có check-in hiện tại). checkin = null cũng khi chưa check-in hoặc đã chủ động hủy.
       operationId: getCheckinStatus
       responses:
         '200':
@@ -523,25 +603,20 @@ paths:
                         name: Highlands Coffee – Thư viện Tạ Quang Bửu
                         category: cafe
                       startedAt: '2026-11-18T09:15:00Z'
-                      activeMomentCount: 1
+                      activeMomentCount: 2
                     restricted: false
                     canDiscover: true
                 none:
+                  summary: Chưa check-in, đã hủy, hoặc không còn Moment hợp lệ
                   value:
                     checkin:
                     restricted: false
                     canDiscover: false
-                idle:
+                restricted:
+                  summary: Tài khoản bị hạn chế đến hết pilot
                   value:
                     checkin:
-                      id: chk_01HZX4A2
-                      venue:
-                        id: ven_01HZX3K9
-                        name: Highlands Coffee – Thư viện Tạ Quang Bửu
-                        category: cafe
-                      startedAt: '2026-11-18T09:15:00Z'
-                      activeMomentCount: 0
-                    restricted: false
+                    restricted: true
                     canDiscover: false
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -551,12 +626,15 @@ paths:
       tags:
         - Check-ins
       summary: Hủy check-in hiện tại
-      description: Chủ động kết thúc check-in, gỡ Moment còn hiệu lực và vô hiệu Like đang chờ. Match 
-        và Chat đã tạo được giữ.
+      description: UC-04. Client hiển thị hộp thoại xác nhận trước khi gọi. Kết thúc check-in, gỡ toàn
+        bộ Moment còn hiển thị của check-in đó khỏi Discovery và làm Like đang chờ liên quan hết hiệu
+        lực. Match và Chat đã tạo được giữ. Muốn khám phá tiếp phải bắt đầu check-in mới. Gọi khi
+        check-in đã kết thúc (hoặc không có) vẫn trả 204; client tải lại trạng thái hiện tại. Lỗi thì
+        không báo đã hủy.
       operationId: cancelCheckin
       responses:
         '204':
-          description: Check-in đã kết thúc
+          description: Check-in đã kết thúc (hoặc không còn check-in hiện tại)
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
@@ -565,13 +643,16 @@ paths:
     get:
       tags:
         - Check-ins
-      summary: Moment đang hiệu lực của tôi
-      description: Trả 0 hoặc 1 Moment đang hiệu lực; khi check-in được giữ nhưng không có Moment thì 
-        data = [].
+      summary: Moment của tôi trong check-in hiện tại
+      description: UC-22 (Moment của bạn · Quản lý). Trả một hoặc nhiều Moment thuộc check-in hợp lệ
+        hiện tại, mới nhất trước, kèm trạng thái và thời hạn riêng của từng Moment (expiresAt =
+        publishedAt + 2 giờ). Moment hết hạn hoặc bị ẩn trong check-in vẫn có thể xuất hiện với status
+        tương ứng; Moment đã xóa không được trả. Không có check-in hợp lệ (kể cả khi không còn Moment
+        hợp lệ) thì data = []. Không bao gồm lịch sử check-in dài hạn.
       operationId: listCurrentMoments
       responses:
         '200':
-          description: Danh sách có 0 hoặc 1 Moment còn hiệu lực.
+          description: Các Moment của check-in hiện tại (có thể rỗng).
           content:
             application/json:
               schema:
@@ -583,9 +664,18 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/MyMoment'
-                    maxItems: 1
               example:
                 data:
+                  - id: mom_01HZX4B8
+                    photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4B8.jpg
+                    caption:
+                    venue:
+                      id: ven_01HZX3K9
+                      name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                      category: cafe
+                    publishedAt: '2026-11-18T10:40:00Z'
+                    expiresAt: '2026-11-18T12:40:00Z'
+                    status: active
                   - id: mom_01HZX4A3
                     photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
                     caption: Cà phê đen và deadline
@@ -595,7 +685,7 @@ paths:
                       category: cafe
                     publishedAt: '2026-11-18T09:15:00Z'
                     expiresAt: '2026-11-18T11:15:00Z'
-                    status: active
+                    status: expired
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
@@ -605,12 +695,27 @@ paths:
       tags:
         - Moments
       summary: Đăng Moment
-      description: Mỗi tài khoản tối đa một Moment còn hiệu lực. Đăng thành công tạo check-in mới hoặc 
-        dùng lại check-in tại cùng địa điểm. Khi Moment hết hạn sau 2 giờ hoặc bị xóa, check-in vẫn 
-        được giữ nhưng Discovery tạm ngừng và Like chưa Match hết hiệu lực. Đăng tại địa điểm khác cần 
-        xác nhận; chỉ khi đăng thành công mới kết thúc check-in cũ. Địa điểm phải nằm trong bán kính 
-        150 m tính từ GPS hiện tại; server xác minh lại khi đăng. Replay đúng Idempotency-Key không tạo
-        Moment trùng.
+      description: |
+        UC-05. Upload ảnh và công bố Moment; check-in chỉ được ghi nhận khi đăng thành công.
+
+        - Client gửi lại kết quả xác minh vị trí của lượt đăng (lấy ở UC-03) gồm latitude, longitude,
+          accuracy và capturedAt; server đối chiếu geofence trên chính bộ dữ liệu này, không yêu cầu lấy
+          GPS lần hai trong luồng thông thường.
+        - Kết quả xác minh quá 5 phút (now − capturedAt > 5 phút) hoặc accuracy > 50 m: trả 422, client
+          phải xác minh lại vị trí; không công bố ảnh.
+        - Mỗi Moment có hạn riêng: expiresAt = thời điểm server xác nhận đăng thành công + 2 giờ. Đăng
+          thêm không thay thế, gia hạn hoặc xóa Moment cũ; không giới hạn số Moment còn hiệu lực.
+        - Cùng địa điểm với check-in hợp lệ hiện tại: thêm Moment vào check-in đó, giữ startedAt và các
+          tương tác đã ghi nhận. Nếu check-in cũ không còn Moment hợp lệ, lần đăng này bắt đầu check-in mới.
+        - Khác địa điểm khi đang có check-in hợp lệ: cần `confirmVenueSwitch = true`, nếu không trả 409
+          `VENUE_SWITCH_CONFIRMATION_REQUIRED` (kèm `meta.currentCheckin`). Chỉ khi đăng thành công mới
+          kết thúc check-in cũ, gỡ các Moment cũ khỏi Discovery và vô hiệu Like đang chờ; thất bại hoặc
+          hủy thì giữ nguyên check-in và Moment cũ.
+        - Tài khoản bị hạn chế: 403 `ACCOUNT_RESTRICTED`.
+        - Ảnh JPEG/PNG/WebP, tối đa 10 MiB, kiểm tra theo nội dung file; file sai định dạng hoặc hỏng
+          trả 415, vượt dung lượng trả 413. Lỗi upload/ghi nhận không tác động check-in và ảnh cũ.
+        - Replay đúng Idempotency-Key không tạo Moment trùng; client giữ ảnh xem lại và dùng lại cùng key
+          khi thử lại.
       operationId: createMoment
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
@@ -630,14 +735,16 @@ paths:
                 photo:
                   type: string
                   format: binary
-                  description: Ảnh JPEG, PNG hoặc WebP.
+                  description: Ảnh JPEG, PNG hoặc WebP, tối đa 10 MiB (10 485 760 byte).
                 venueId:
                   type: string
-                  description: Địa điểm đã chọn từ /venues, cách vị trí GPS hiện tại không quá 150 m.
+                  description: Địa điểm đã chọn từ /venues (hoặc địa điểm của check-in hiện tại khi Đăng
+                    thêm Moment), cách vị trí đã xác minh không quá 150 m.
                 caption:
                   type: string
                   maxLength: 50
-                  description: Tùy chọn. Client chặn ký tự thứ 51; server vẫn kiểm tra.
+                  description: Mood "Nhập mood của bạn hôm nay", tùy chọn, tối đa 50 ký tự. Client chặn
+                    ký tự thứ 51; server vẫn kiểm tra. Để trống là hợp lệ.
                 latitude:
                   type: number
                   minimum: -90
@@ -649,13 +756,21 @@ paths:
                 accuracy:
                   type: number
                   minimum: 0
-                  description: Bắt buộc trong POST; độ chính xác tính bằng mét do hệ điều hành trả về; 
-                    server đối chiếu ngưỡng cấu hình (chưa xác định).
+                  maximum: 50
+                  description: Độ chính xác (mét) do hệ điều hành trả về tại lần xác minh; phải ≤ 50 m.
+                capturedAt:
+                  type: string
+                  format: date-time
+                  description: Thời điểm lấy vị trí của lần xác minh. Kết quả xác minh hợp lệ đến đúng
+                    5 phút sau thời điểm này; quá 5 phút thì phải xác minh lại. Không được ở tương lai
+                    (cho phép lệch đồng hồ nhỏ). Bỏ trống thì server coi thời điểm nhận request là lúc
+                    xác minh.
                 confirmVenueSwitch:
                   type: boolean
                   default: false
-                  description: true khi người dùng đã xác nhận đổi địa điểm. Nếu gửi lại sau lỗi xác 
-                    nhận 409 với payload thay đổi, client dùng Idempotency-Key mới.
+                  description: true khi người dùng đã xác nhận chuyển địa điểm (kết thúc check-in cũ và
+                    gỡ Moment cũ khi đăng thành công). Nếu gửi lại sau lỗi 409 với payload thay đổi,
+                    client dùng Idempotency-Key mới.
             encoding:
               photo:
                 contentType: image/jpeg, image/png, image/webp
@@ -674,7 +789,7 @@ paths:
                     name: Highlands Coffee – Thư viện Tạ Quang Bửu
                     category: cafe
                   startedAt: '2026-11-18T09:15:00Z'
-                  activeMomentCount: 1
+                  activeMomentCount: 2
                 moment:
                   id: mom_01HZX4A3
                   photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
@@ -696,19 +811,22 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: Tài khoản bị hạn chế đến hết pilot; không được đăng Moment hoặc check-in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: ACCOUNT_RESTRICTED
+                message: Tài khoản của bạn bị hạn chế đến hết thời gian pilot.
+                requestId: req_05
         '409':
-          description: Moment đang có hiệu lực, đổi địa điểm chưa xác nhận hoặc xung đột idempotency.
+          description: Chuyển địa điểm chưa xác nhận hoặc xung đột idempotency.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               examples:
-                activeMoment:
-                  value:
-                    code: ACTIVE_MOMENT_EXISTS
-                    message: Hãy chờ Moment hiện tại hết hạn hoặc xóa nó trước khi đăng mới.
-                    requestId: req_25
                 idempotencyInProgress:
                   value:
                     code: IDEMPOTENCY_IN_PROGRESS
@@ -723,18 +841,33 @@ paths:
                   value:
                     code: VENUE_SWITCH_CONFIRMATION_REQUIRED
                     message: Đăng tại địa điểm mới sẽ kết thúc check-in cũ. Hãy xác nhận để tiếp tục.
+                    meta:
+                      currentCheckin:
+                        id: chk_01HZX4A2
+                        venue:
+                          id: ven_01HZX3K9
+                          name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                          category: cafe
+                        startedAt: '2026-11-18T09:15:00Z'
+                        activeMomentCount: 1
                     requestId: req_33
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          description: Dữ liệu không hợp lệ hoặc địa điểm vượt bán kính 150 m.
+          description: Thiếu ảnh, dữ liệu không hợp lệ, vị trí chưa xác minh được hoặc kết quả xác minh
+            đã quá 5 phút; không công bố ảnh.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               examples:
+                photoRequired:
+                  value:
+                    code: PHOTO_REQUIRED
+                    message: Cần có ảnh để đăng khoảnh khắc.
+                    requestId: req_13
                 venueOutOfRange:
                   value:
                     code: VENUE_OUT_OF_RANGE
@@ -745,6 +878,16 @@ paths:
                     code: LOCATION_ACCURACY_INSUFFICIENT
                     message: Vị trí chưa đủ chính xác để xác minh.
                     requestId: req_27
+                locationMissing:
+                  value:
+                    code: LOCATION_UNAVAILABLE
+                    message: Không lấy được vị trí. Ảnh không được đăng.
+                    requestId: req_14
+                verificationExpired:
+                  value:
+                    code: LOCATION_UNAVAILABLE
+                    message: Kết quả xác minh vị trí đã quá 5 phút. Hãy xác minh lại vị trí.
+                    requestId: req_29
                 invalidCaption:
                   value:
                     code: CAPTION_TOO_LONG
@@ -759,8 +902,11 @@ paths:
       tags:
         - Moments
       summary: Xóa một Moment của tôi
-      description: Xóa Moment của chính mình; check-in vẫn được giữ với activeMomentCount = 0. Người 
-        dùng có thể đăng Moment mới ngay. Like chưa Match hết hiệu lực; Match/Chat được giữ.
+      description: UC-06. Client hiển thị xác nhận trước khi gọi. Gỡ riêng Moment được chọn khỏi
+        Discovery; các Moment khác giữ nguyên thời hạn. Nếu vẫn còn Moment hợp lệ thì giữ check-in; nếu
+        không còn thì check-in kết thúc (checkin = null), mất quyền Discovery tại đó và Like đang chờ
+        liên quan hết hiệu lực. Match/Chat được giữ. Không bắt buộc xóa ảnh để đăng thêm. Moment đã bị
+        gỡ/hết hạn vẫn trả 200 với trạng thái hiện tại.
       operationId: deleteMoment
       parameters:
         - $ref: '#/components/parameters/MomentId'
@@ -775,16 +921,24 @@ paths:
                   - checkin
                 properties:
                   checkin:
-                    $ref: '#/components/schemas/Checkin'
-              example:
-                checkin:
-                  id: chk_01HZX4A2
-                  venue:
-                    id: ven_01HZX3K9
-                    name: Highlands Coffee – Thư viện Tạ Quang Bửu
-                    category: cafe
-                  startedAt: '2026-11-18T09:15:00Z'
-                  activeMomentCount: 0
+                    allOf:
+                      - $ref: '#/components/schemas/Checkin'
+                    nullable: true
+                    description: null khi không còn Moment hợp lệ và check-in đã kết thúc.
+              examples:
+                checkinKept:
+                  value:
+                    checkin:
+                      id: chk_01HZX4A2
+                      venue:
+                        id: ven_01HZX3K9
+                        name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                        category: cafe
+                      startedAt: '2026-11-18T09:15:00Z'
+                      activeMomentCount: 1
+                checkinEnded:
+                  value:
+                    checkin:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -796,10 +950,19 @@ paths:
       tags:
         - Discovery
       summary: Lấy Discovery Deck ẩn danh
-      description: Chỉ dành cho tài khoản có check-in với một Moment đang hiệu lực và không bị hạn chế.
-        Chỉ trả Moment còn hạn của người khác tại cùng địa điểm; lọc Like/Pass/Report đã xử lý và 
-        Block. Không tiết lộ danh tính hoặc vị trí chi tiết. Không có thẻ trả 200 data = []; không đủ 
-        điều kiện trả 403.
+      description: |
+        UC-07. Chỉ dành cho tài khoản có check-in hợp lệ (còn ít nhất một Moment hợp lệ) và không bị hạn
+        chế; Discovery chỉ tại địa điểm của check-in đó, không thể chọn địa điểm khác trên bản đồ. Một
+        Moment của mình hết hạn nhưng còn Moment hợp lệ khác thì vẫn được Discovery.
+
+        Chỉ trả Moment còn hạn của người khác tại cùng địa điểm; loại Moment đã xóa/ẩn/gỡ, Moment người
+        xem đã Like/Pass/Report, tài khoản bị hạn chế, tài khoản có quan hệ Block (hai chiều) và cặp
+        check-in đã từng Match (kể cả sau Unmatch). Nhiều Moment của cùng một người có thể cùng xuất hiện.
+        Thẻ không tiết lộ danh tính hoặc vị trí chi tiết.
+
+        Không có thẻ trả 200 `data = []` kèm `emptyReason` để phân biệt "Chưa có khoảnh khắc"
+        (`no_moments`) với "Đã xem hết Moment" (`all_seen`); deck rỗng không phải lỗi. Lỗi tải (5xx) khác
+        với deck rỗng. Không đủ điều kiện trả 403.
       operationId: getDiscoveryDeck
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -828,17 +991,30 @@ paths:
                       limit: 20
                       hasMore: false
                       nextCursor:
-                emptyDeck:
+                    emptyReason:
+                noMoments:
+                  summary: Chưa có Moment hợp lệ của người khác tại địa điểm
                   value:
                     data: []
                     page:
                       limit: 20
                       hasMore: false
                       nextCursor:
+                    emptyReason: no_moments
+                allSeen:
+                  summary: Đã xem hết Moment
+                  value:
+                    data: []
+                    page:
+                      limit: 20
+                      hasMore: false
+                      nextCursor:
+                    emptyReason: all_seen
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Chưa check-in, không còn Moment hợp lệ, hoặc tài khoản bị hạn chế
+          description: Không có check-in hợp lệ (chưa check-in, đã hủy, hoặc không còn Moment hợp lệ)
+            hoặc tài khoản bị hạn chế. Client hướng dẫn đăng ảnh tại địa điểm; không tự tạo check-in.
           content:
             application/json:
               schema:
@@ -854,11 +1030,6 @@ paths:
                     code: ACCOUNT_RESTRICTED
                     message: Tài khoản của bạn bị hạn chế đến hết thời gian pilot.
                     requestId: req_2a92
-                noActiveMoment:
-                  value:
-                    code: ACTIVE_MOMENT_REQUIRED
-                    message: Hãy đăng Moment mới để tiếp tục khám phá.
-                    requestId: req_34
         '500':
           $ref: '#/components/responses/InternalError'
   /moments/{momentId}/reactions:
@@ -866,10 +1037,27 @@ paths:
       tags:
         - Reactions
       summary: Like hoặc Pass một Moment
-      description: Like hướng tới tài khoản trong cặp check-in và chỉ được tạo khi hai bên đang có 
-        Moment hợp lệ tại cùng địa điểm. Hai Like đối ứng hợp lệ tạo một Match duy nhất. Like chưa 
-        thành Match hết hiệu lực khi Moment của một bên hết hạn, bị xóa/ẩn hoặc check-in bị hủy; không 
-        hồi sinh khi đăng lại. Pass chỉ áp dụng cho Moment đích.
+      description: |
+        UC-09 (Like) và UC-21 (Pass). Trước khi ghi nhận, server kiểm tra lại: Moment đích còn khả dụng,
+        người gọi có quyền Discovery, hai bên có check-in hợp lệ tại cùng địa điểm, không có Block và
+        cặp check-in chưa từng Match/Unmatch.
+
+        **Like** hướng tới tài khoản trong cặp check-in hiện tại của hai bên; Moment là nội dung khởi
+        phát. Like không tự ghi Pass và không chuyển thẻ: client giữ thẻ hiện tại và đổi nút sang trạng
+        thái đã Like màu đỏ. Like đang chờ tồn tại khi cả hai check-in còn hợp lệ: một Moment hết hạn
+        không làm mất Like nếu tài khoản còn Moment hợp lệ khác trong cùng check-in; check-in kết thúc
+        (hủy, chuyển địa điểm, hết Moment hợp lệ, bị hạn chế) thì Like chưa thành Match hết hiệu lực và
+        không tự khôi phục. Chưa có Like đối ứng thì tạo thông báo Like ẩn danh cho bên nhận. Có Like đối
+        ứng hợp lệ thì tạo một Match duy nhất (kể cả khi hai bên Like đồng thời) và thông báo Match cho
+        cả hai. Like lặp lại (cùng Moment hoặc Moment khác của cùng người trong cùng cặp check-in) giữ
+        trạng thái hiện có, không tạo Like/thông báo trùng. Đã Match thì giữ kết nối hiện có.
+
+        **Pass** áp dụng cho riêng Moment đích khi người dùng chuyển sang thẻ tiếp theo mà chưa Like hoặc
+        Report thẻ đó; Moment khác của cùng người vẫn có thể xuất hiện. Không gửi thông báo từ chối. Gửi
+        Pass cho thẻ đã Like/Report trả 200 với trạng thái hiện có, không ghi thêm Pass.
+
+        Moment đích hết hạn/bị xóa/bị ẩn, check-in bên kia mất hiệu lực hoặc có Block: 410, không ghi
+        Like/Pass và không tạo Match.
       operationId: reactToMoment
       parameters:
         - $ref: '#/components/parameters/MomentId'
@@ -903,6 +1091,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReactionResult'
               examples:
+                passAfterLike:
+                  summary: Chuyển thẻ sau khi đã Like; không ghi thêm Pass
+                  value:
+                    type: pass
+                    matched: false
+                    actionApplied: false
+                    currentState: liked
+                    match:
                 alreadyReported:
                   value:
                     type: pass
@@ -976,6 +1172,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/IdempotencyConflict'
         '410':
@@ -989,10 +1187,19 @@ paths:
       tags:
         - Safety
       summary: Báo cáo một Moment
-      description: Báo cáo một Moment có thể truy cập; mỗi người chỉ được tính một lần. Hai người khác 
-        nhau đủ điều kiện cùng địa điểm báo cáo khiến Moment bị ẩn và tính một vi phạm. Ba Moment vi 
-        phạm dẫn tới hạn chế tài khoản đến hết pilot; đóng quyền đăng/check-in/Discovery, nhưng giữ 
-        Match/Chat hiện có.
+      description: |
+        UC-08. Server kiểm tra người báo cáo vẫn có quyền Discovery tại cùng địa điểm, Moment còn khả
+        dụng và chưa Report trùng. Report thành công được ghi nhận một lần và loại thẻ khỏi deck của
+        người báo cáo; Moment đã Report không được mở lại qua thông báo. Report trùng trả 200, không
+        tăng số đếm.
+
+        Một Report chưa đủ ngưỡng không ẩn ảnh với người khác. Hai người khác nhau có check-in hợp lệ
+        tại cùng địa điểm, mỗi người Report một lần, làm Moment bị ẩn; mỗi Moment bị ẩn chỉ tính một vi
+        phạm. Đủ ba Moment bị ẩn do Report thì tài khoản tác giả bị hạn chế đến hết pilot: kết thúc
+        check-in hiện tại, gỡ Moment đang hiển thị, vô hiệu Like đang chờ; không được check-in, đăng
+        Moment hoặc Discovery. Match/Chat hiện có không bị khóa bởi ngưỡng này.
+
+        Mất điều kiện hoặc ghi nhận thất bại: không báo thành công và không tăng số đếm.
       operationId: reportMoment
       parameters:
         - $ref: '#/components/parameters/MomentId'
@@ -1012,12 +1219,13 @@ paths:
                     - inappropriate
                     - harassment
                     - spam
-                  description: Nội dung không phù hợp / quấy rối, thiếu tôn trọng / spam, quảng cáo
+                  description: Nội dung không phù hợp / quấy rối, thiếu tôn trọng / spam, quảng cáo.
+                    Thiếu lý do trả 422.
             example:
               reason: spam
       responses:
         '200':
-          description: Report trùng, không thay đổi
+          description: Report trùng, không thay đổi số đếm
           content:
             application/json:
               schema:
@@ -1059,7 +1267,9 @@ paths:
       tags:
         - Matches
       summary: Danh sách kết nối đang hoạt động
-      description: Liệt kê các Match đang hoạt động theo mức độ hoạt động gần nhất.
+      description: Liệt kê các Match đang hoạt động theo mức độ hoạt động gần nhất. Mỗi cặp tài khoản có
+        tối đa một kết nối đang hoạt động. Match không phụ thuộc thời hạn Moment/check-in; chỉ kết thúc
+        bởi Unmatch hoặc Block.
       operationId: listMatches
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -1096,17 +1306,22 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
-      description: Lấy chi tiết Match đang hoạt động của người tham gia đã xác thực.
+      description: Lấy chi tiết Match đang hoạt động của người tham gia đã xác thực, gồm hồ sơ đối
+        phương (chỉ xem được sau Match). Kết nối đã kết thúc (Unmatch/Block) trả 404; không mở lại hồ
+        sơ qua kết nối cũ.
     delete:
       tags:
         - Safety
       summary: Kết thúc kết nối (Unmatch)
-      description: Unmatch chấm dứt kết nối và quyền Chat/hồ sơ qua kết nối đó cho cả hai bên. Không tự
-        tạo Block hoặc tự khôi phục Match. Chính sách Match lại sau Unmatch chưa được chốt.
+      description: UC-18. Client hiển thị hộp thoại xác nhận trước khi gọi. Unmatch đóng kết nối cho cả
+        hai bên; không ai dùng được Chat hoặc xem hồ sơ qua kết nối đó. Không cho tạo lại kết nối trong
+        cùng cặp check-in (hai bên không thấy nhau trong Discovery của cặp check-in này). Hai bên có thể
+        được khám phá lại khi cả hai đã có check-in mới, nếu không có Block. Không tự tạo Block. Kết nối
+        đã kết thúc trước đó vẫn trả 204 và không tạo lại kết nối.
       operationId: unmatch
       responses:
         '204':
-          description: Đã kết thúc kết nối
+          description: Đã kết thúc kết nối (hoặc kết nối đã kết thúc trước đó)
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -1120,8 +1335,9 @@ paths:
       tags:
         - Chat
       summary: Lấy tin nhắn
-      description: Lấy tin nhắn của Match đang hoạt động, mới nhất trước; hết hạn Moment/check-in không
-        kết thúc Chat.
+      description: UC-11. Lấy tin nhắn của Match đang hoạt động, mới nhất trước. Server kiểm tra kết
+        nối còn hoạt động và không có Block; Unmatch/Block trả 403 CONNECTION_CLOSED. Hết hạn
+        Moment/check-in không kết thúc Chat.
       operationId: listMessages
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -1156,8 +1372,11 @@ paths:
       tags:
         - Chat
       summary: Gửi tin nhắn
-      description: Chỉ gửi khi Match đang hoạt động; tin nhắn phải có nội dung không rỗng. Retry cùng 
-        Idempotency-Key không tạo tin trùng. Không đặt giới hạn ký tự tối đa cho tin nhắn theo nghiệp vụ.
+      description: UC-11. Chỉ gửi khi Match đang hoạt động và không có Block; Unmatch/Block trước khi
+        gửi trả 403 CONNECTION_CLOSED. Tin nhắn phải có nội dung không rỗng. Client hiển thị "đang gửi"
+        và chỉ chuyển "đã gửi" khi nhận 201; lỗi thì hiển thị thất bại và cho thử lại với cùng
+        Idempotency-Key (không tạo tin trùng). Không đặt giới hạn ký tự tối đa cho tin nhắn theo nghiệp
+        vụ.
       operationId: sendMessage
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
@@ -1210,7 +1429,9 @@ paths:
       tags:
         - Safety
       summary: Báo cáo người dùng trong Chat
-      description: Báo cáo người dùng trong Chat mà không tự Block, Unmatch hoặc cộng vi phạm Moment.
+      description: UC-12. Ghi nhận Report đối phương trong Chat; không tự Block, Unmatch và không tự
+        cộng vào số Moment vi phạm. Thiếu lý do trả 422. Ghi nhận thất bại thì không báo thành công. Quy
+        trình xét duyệt Report Chat ngoài việc tiếp nhận nằm ngoài phạm vi API này.
       operationId: reportUserInChat
       parameters:
         - $ref: '#/components/parameters/MatchId'
@@ -1261,8 +1482,9 @@ paths:
       tags:
         - Notifications
       summary: Danh sách thông báo trong ứng dụng
-      description: Liệt kê thông báo trong ứng dụng; Pass không tạo thông báo và không lộ danh tính 
-        trước Match.
+      description: UC-10. Liệt kê thông báo trong ứng dụng (tab Thông báo; không phải Push
+        Notification). Pass không tạo thông báo; thông báo không lộ tên, avatar hoặc hồ sơ trước Match.
+        Không có thông báo trả data = [].
       operationId: listNotifications
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -1280,7 +1502,7 @@ paths:
                     type: like
                     createdAt: '2026-11-18T09:50:00Z'
                     readAt:
-                    text: Có người quan tâm bạn
+                    text: Có người vừa thích khoảnh khắc của bạn.
                 page:
                   limit: 20
                   hasMore: false
@@ -1294,8 +1516,20 @@ paths:
       tags:
         - Notifications
       summary: Mở nội dung đích của thông báo
-      description: Kiểm tra lại quyền đối với nội dung đích, đánh dấu đã đọc và trả mục điều hướng; 
-        đích không còn hiệu lực trả 410.
+      description: |
+        UC-10. Kiểm tra lại nội dung đích và quyền truy cập, đánh dấu đã đọc và trả mục điều hướng.
+        Thông báo không vượt qua quyền truy cập.
+
+        - `like`: mở một Moment còn khả dụng của người gửi trong đúng check-in liên quan, áp dụng đầy đủ
+          bộ lọc Discovery; không mở lại Moment đã Pass/Report. Moment khởi phát hết hạn nhưng người gửi
+          còn Moment hợp lệ khác trong check-in đó thì trả Moment khác. Không còn Moment hợp lệ nào, check-in
+          của một bên đã kết thúc hoặc có Block: 410 `MOMENT_UNAVAILABLE` ("Moment không còn khả dụng");
+          client cho chọn Khám phá Moment khác hoặc về Thông báo. Không tự khôi phục Like hết hiệu lực.
+        - `match`, `message`: mở kết nối/Chat còn hoạt động; kết nối đã kết thúc trả 410 và không mở lại
+          Chat/hồ sơ cũ.
+        - `new_moment`: mở Discovery nếu đủ điều kiện, nếu không trả 403.
+        - `moment_expired`: trả Moment đã hết hạn kèm `canDiscover`; còn Moment hợp lệ thì cho tiếp tục
+          Discovery, nếu không client hướng dẫn đăng mới.
       operationId: openNotification
       parameters:
         - name: notificationId
@@ -1328,6 +1562,21 @@ paths:
                   value:
                     kind: chat
                     matchId: mat_01HZX6C7
+                expiredMoment:
+                  value:
+                    kind: expired_moment
+                    expiredMoment:
+                      id: mom_01HZX4A3
+                      photoUrl: https://cdn.flip.example.com/moments/mom_01HZX4A3.jpg
+                      caption: Cà phê đen và deadline
+                      venue:
+                        id: ven_01HZX3K9
+                        name: Highlands Coffee – Thư viện Tạ Quang Bửu
+                        category: cafe
+                      publishedAt: '2026-11-18T09:15:00Z'
+                      expiresAt: '2026-11-18T11:15:00Z'
+                      status: expired
+                    canDiscover: true
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1343,10 +1592,12 @@ paths:
       tags:
         - Safety
       summary: Chặn người dùng
-      description: Chặn đối phương từ Match hoặc Moment đang được xem trong Discovery. Server chỉ chấp 
-        nhận momentId còn được người gọi truy cập trong Discovery; không tiết lộ userId trước Match. 
-        Block đóng kết nối và cấm Discovery, Like, Match, Chat giữa hai tài khoản, bao gồm các check-in
-        về sau. Chưa có Unblock trong MVP.
+      description: UC-13. Chặn đối phương được xác định từ kết nối của người gọi (menu ⋯ trong Chat).
+        Client hiển thị xác nhận cùng phạm vi chặn trước khi gọi. Nếu kết nối đã kết thúc sau khi mở hộp
+        thoại, vẫn cho chặn tài khoản đã xác định qua matchId đó. Block đóng kết nối, vô hiệu Like đang
+        chờ giữa hai bên và cấm xem hồ sơ qua kết nối cũ, Discovery, Like, Match, Chat giữa hai tài
+        khoản, có hiệu lực qua các check-in mới. Kết nối với người khác không bị ảnh hưởng. Đã Block
+        trước đó trả 200, không tạo dữ liệu trùng. Chưa có Unblock trong MVP.
       operationId: blockUser
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1355,30 +1606,17 @@ paths:
         content:
           application/json:
             schema:
-              oneOf:
-                - type: object
-                  required:
-                    - matchId
-                  additionalProperties: false
-                  properties:
-                    matchId:
-                      type: string
-                      minLength: 1
-                - type: object
-                  required:
-                    - momentId
-                  additionalProperties: false
-                  properties:
-                    momentId:
-                      type: string
-                      minLength: 1
-            examples:
-              fromMatch:
-                value:
-                  matchId: mat_01HZX6C7
-              fromDiscovery:
-                value:
-                  momentId: mom_01HZX5B1
+              type: object
+              required:
+                - matchId
+              additionalProperties: false
+              properties:
+                matchId:
+                  type: string
+                  minLength: 1
+                  description: Kết nối (đang hoạt động hoặc vừa kết thúc) mà người gọi là một bên.
+            example:
+              matchId: mat_01HZX6C7
       responses:
         '200':
           description: Đã chặn từ trước
@@ -1526,11 +1764,6 @@ components:
                 code: CONNECTION_CLOSED
                 message: Kết nối này đã kết thúc.
                 requestId: req_07
-            momentRequired:
-              value:
-                code: ACTIVE_MOMENT_REQUIRED
-                message: Bạn cần đăng Moment còn hạn để khám phá.
-                requestId: req_34
     NotFound:
       description: Không tìm thấy (hoặc không có quyền biết là có tồn tại)
       content:
@@ -1599,24 +1832,24 @@ components:
                 message: Địa điểm ngoài bán kính 150 m.
                 requestId: req_26
     PayloadTooLarge:
-      description: File vượt giới hạn dung lượng do hệ thống cấu hình.
+      description: Ảnh vượt giới hạn 10 MiB (10 485 760 byte).
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
           example:
             code: PAYLOAD_TOO_LARGE
-            message: File vượt giới hạn dung lượng được cho phép.
+            message: Ảnh tối đa 10 MB.
             requestId: req_18
     UnsupportedMediaType:
-      description: Định dạng ảnh không hỗ trợ
+      description: Ảnh không phải JPEG, PNG, WebP hoặc file bị hỏng (kiểm tra theo nội dung file).
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
           example:
             code: UNSUPPORTED_MEDIA_TYPE
-            message: Chỉ hỗ trợ JPEG, PNG, WebP.
+            message: Chỉ hỗ trợ ảnh JPEG, PNG, WebP còn nguyên vẹn.
             requestId: req_19
     TooManyRequests:
       description: Vượt giới hạn tần suất
@@ -1699,11 +1932,9 @@ components:
             - INTERNAL_ERROR
             - IDEMPOTENCY_KEY_REUSED
             - REFRESH_TOKEN_INVALID
-            - ACTIVE_MOMENT_EXISTS
             - VENUE_OUT_OF_RANGE
             - REFRESH_TOKEN_EXPIRED
             - VENUE_SWITCH_CONFIRMATION_REQUIRED
-            - ACTIVE_MOMENT_REQUIRED
         message:
           type: string
           description: Thông điệp hiển thị được cho người dùng
@@ -1781,19 +2012,37 @@ components:
               $ref: '#/components/schemas/Me'
             isNewAccount:
               type: boolean
-              description: '`true` thì client mở UC-16 (Thiết lập hồ sơ ban đầu)'
+              description: '`true` khi vừa tạo tài khoản (UC-01). Sau xác thực client mở Welcome (UC-17);
+                không tự lấy GPS hoặc tạo check-in.'
+    DisplayName:
+      type: string
+      description: Biệt danh, 2–30 ký tự.
+      minLength: 2
+      maxLength: 30
+      example: Nhi
     UpdateProfile:
       type: object
+      description: Chỉ trường được gửi mới thay đổi. Giới hạn theo quy tắc 5.1.D.
       properties:
         displayName:
-          type: string
+          $ref: '#/components/schemas/DisplayName'
         bio:
           type: string
           nullable: true
+          maxLength: 160
+          description: Giới thiệu, 0–160 ký tự.
         interests:
           type: array
+          maxItems: 5
+          description: Sở thích, tối đa 5 mục.
           items:
             type: string
+            minLength: 1
+        lookingFor:
+          type: string
+          nullable: true
+          description: Trường "Đang tìm"; giá trị theo các lựa chọn trên UI, không đặt giới hạn ký tự
+            riêng.
     Me:
       type: object
       required:
@@ -1808,7 +2057,7 @@ components:
         phone:
           $ref: '#/components/schemas/Phone'
         displayName:
-          type: string
+          $ref: '#/components/schemas/DisplayName'
         avatarUrl:
           type: string
           format: uri
@@ -1816,16 +2065,23 @@ components:
         bio:
           type: string
           nullable: true
+          maxLength: 160
         interests:
           type: array
+          maxItems: 5
           items:
             type: string
+        lookingFor:
+          type: string
+          nullable: true
+          description: Trường "Đang tìm".
         status:
           type: string
           enum:
             - active
             - restricted
-          description: Hoạt động hoặc bị hạn chế đến hết pilot.
+          description: Hoạt động hoặc bị hạn chế đến hết pilot (đủ ba Moment bị ẩn do Report). Bị hạn
+            chế thì không được check-in, đăng Moment hoặc Discovery; Match/Chat hiện có vẫn dùng được.
         createdAt:
           type: string
           format: date-time
@@ -1837,11 +2093,13 @@ components:
         interests:
           - cà phê
           - đọc sách
+        lookingFor: Bạn cà phê
         status: active
         createdAt: '2026-11-18T09:00:00Z'
     Partner:
       type: object
-      description: Hồ sơ chỉ được xem sau khi Match.
+      description: Hồ sơ chỉ được xem sau khi Match và khi kết nối còn hoạt động; trước Match không công
+        khai tên, avatar hoặc hồ sơ.
       required:
         - userId
         - displayName
@@ -1861,6 +2119,9 @@ components:
           type: array
           items:
             type: string
+        lookingFor:
+          type: string
+          nullable: true
     Venue:
       type: object
       required:
@@ -1890,7 +2151,8 @@ components:
           $ref: '#/components/schemas/Venue'
         isCurrent:
           type: boolean
-          description: '`true` nếu là địa điểm của check-in hiện tại'
+          description: '`true` nếu là địa điểm của check-in hợp lệ hiện tại. Chọn địa điểm khác khi đang
+            có check-in thì client cảnh báo kết thúc check-in cũ.'
         distanceMeters:
           type: number
           minimum: 0
@@ -1898,8 +2160,10 @@ components:
           description: Khoảng cách từ vị trí GPS hiện tại đến địa điểm, tính bằng mét.
     Checkin:
       type: object
-      description: Check-in được lưu cho đến khi người dùng hủy hoặc chuyển sang địa điểm khác bằng một
-        lần đăng Moment thành công. Có thể chưa có Moment hiệu lực.
+      description: Check-in hợp lệ hiện tại của tài khoản (mỗi tài khoản tối đa một). Bắt đầu cùng Moment
+        đầu tiên đăng thành công; hợp lệ khi chưa bị hủy và còn ít nhất một Moment hợp lệ. Kết thúc khi
+        người dùng hủy, chuyển sang địa điểm khác bằng một lần đăng thành công, không còn Moment hợp lệ
+        hoặc tài khoản bị hạn chế. Không có thời điểm hết hạn chung cho mọi ảnh.
       required:
         - id
         - venue
@@ -1913,12 +2177,11 @@ components:
         startedAt:
           type: string
           format: date-time
-          description: Mốc bắt đầu từ lần đăng đầu tiên
+          description: Mốc bắt đầu từ lần đăng đầu tiên; giữ nguyên khi đăng thêm tại cùng địa điểm.
         activeMomentCount:
           type: integer
-          minimum: 0
-          maximum: 1
-          description: 0 khi Moment đã hết hạn hoặc bị xóa; 1 khi có Moment hiệu lực.
+          minimum: 1
+          description: Số Moment còn hiệu lực (chưa hết hạn, chưa bị xóa/ẩn/gỡ) trong check-in.
     CheckinStatus:
       type: object
       required:
@@ -1932,12 +2195,14 @@ components:
             - type: object
               nullable: true
               enum:
-                - 
+                -
+          description: null khi chưa check-in, đã hủy, hoặc không còn Moment hợp lệ.
         restricted:
           type: boolean
         canDiscover:
           type: boolean
-          description: Chỉ true khi check-in có một Moment còn hạn và tài khoản không bị hạn chế.
+          description: Chỉ true khi có check-in hợp lệ (còn ít nhất một Moment hợp lệ) và tài khoản
+            không bị hạn chế.
     MyMoment:
       type: object
       required:
@@ -1965,7 +2230,8 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: Hai giờ sau publishedAt.
+          description: publishedAt + 2 giờ; Moment hết hạn khi now ≥ expiresAt (UTC server). Mỗi Moment
+            có hạn riêng, không bị gia hạn khi đăng thêm.
         status:
           type: string
           enum:
@@ -1973,7 +2239,8 @@ components:
             - expired
             - deleted
             - hidden
-          description: Chỉ chủ sở hữu thấy trạng thái này
+          description: Chỉ chủ sở hữu thấy trạng thái này. hidden = bị ẩn do đủ ngưỡng Report; deleted
+            = bị xóa hoặc gỡ (hủy check-in, chuyển địa điểm, hạn chế tài khoản).
     CreateMomentResponse:
       type: object
       required:
@@ -1984,7 +2251,8 @@ components:
           $ref: '#/components/schemas/Checkin'
         moment:
           $ref: '#/components/schemas/MyMoment'
-      description: checkin là check-in mới hoặc check-in hiện có ở cùng địa điểm.
+      description: checkin là check-in mới (lần đăng đầu, sau khi check-in cũ kết thúc hoặc khi chuyển
+        địa điểm) hoặc check-in hiện có ở cùng địa điểm.
     Card:
       type: object
       description: Moment ẩn danh; không có danh tính tác giả hoặc tọa độ chi tiết.
@@ -2017,6 +2285,7 @@ components:
       required:
         - data
         - page
+        - emptyReason
       properties:
         data:
           type: array
@@ -2024,6 +2293,16 @@ components:
             $ref: '#/components/schemas/Card'
         page:
           $ref: '#/components/schemas/PageInfo'
+        emptyReason:
+          type: string
+          nullable: true
+          enum:
+            - no_moments
+            - all_seen
+            -
+          description: Chỉ có giá trị khi data rỗng và không còn trang tiếp. no_moments = chưa có Moment
+            hợp lệ của người khác tại địa điểm ("Chưa có khoảnh khắc", cho phép thử lại); all_seen = đã
+            xem hết Moment ("Đã xem hết Moment", không tự tải lại). null khi còn thẻ.
     ReactionResult:
       type: object
       required:
@@ -2056,7 +2335,8 @@ components:
             - passed
             - reported
             - matched
-          description: Trạng thái tương tác đã ghi nhận của Moment.
+          description: Trạng thái tương tác đã ghi nhận của Moment. liked/matched thì client hiển thị nút
+            Like màu đỏ và giữ thẻ hiện tại; matched thì mở màn "Mutual Match".
     ReportReceipt:
       type: object
       required:
@@ -2221,6 +2501,7 @@ components:
           required:
             - kind
             - expiredMoment
+            - canDiscover
           additionalProperties: false
           properties:
             kind:
@@ -2229,6 +2510,10 @@ components:
                 - expired_moment
             expiredMoment:
               $ref: '#/components/schemas/MyMoment'
+            canDiscover:
+              type: boolean
+              description: true nếu vẫn còn Moment hợp lệ khác của mình (tiếp tục Discovery); false thì
+                client hướng dẫn đăng mới.
         - type: object
           required:
             - kind
