@@ -1,4 +1,4 @@
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 
 let pool: Pool | undefined;
 
@@ -18,4 +18,23 @@ export function getDatabasePool() {
   });
 
   return pool;
+}
+
+/**
+ * Runs `work` inside one transaction. Commits when it returns, rolls back when
+ * it throws (and rethrows the error).
+ */
+export async function withTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await getDatabasePool().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
