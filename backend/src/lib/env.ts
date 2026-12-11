@@ -12,7 +12,42 @@ export const RULES = {
   photoMaxBytes: 10 * 1024 * 1024,
   /** D4: optional caption length. */
   captionMaxChars: 50,
+  /** D4: nickname length. */
+  displayNameMinChars: 2,
+  displayNameMaxChars: 30,
+  /** D5 / UC-01: an OTP expires 30 s after it is issued; resend allowed after 30 s. */
+  otpTtlSeconds: 30,
+  otpResendSeconds: 30,
+  /** Wrong codes allowed per OTP before a new one must be requested. */
+  otpMaxAttempts: 5,
+  /** OTP requests allowed per phone number per hour. */
+  otpMaxPerHour: 5,
+  /** OpenAPI TokenPair: access tokens live 900 s. */
+  accessTokenTtlSeconds: 900,
+  /** OpenAPI /auth/refresh: a session ends after 14 days without a refresh. */
+  sessionIdleDays: 14,
 } as const;
+
+const DEV_AUTH_SECRET = "flip-dev-only-secret-do-not-use-in-production";
+let warnedAboutDevSecret = false;
+
+/**
+ * Secret used to sign access tokens and hash OTP codes. Required in
+ * production (at least 32 characters); development falls back to a fixed
+ * value so tokens survive server restarts.
+ */
+export function authSecret(): string {
+  const secret = process.env.AUTH_SECRET;
+  if (secret && secret.length >= 32) return secret;
+  if (isProduction()) {
+    throw new Error("AUTH_SECRET must be set (at least 32 characters) in production");
+  }
+  if (!warnedAboutDevSecret) {
+    warnedAboutDevSecret = true;
+    console.warn("AUTH_SECRET is not set: using the development secret.");
+  }
+  return DEV_AUTH_SECRET;
+}
 
 export function isProduction() {
   return process.env.NODE_ENV === "production";
