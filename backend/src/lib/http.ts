@@ -9,6 +9,12 @@ export type ErrorCode =
   | "LOCATION_UNAVAILABLE"
   | "LOCATION_ACCURACY_INSUFFICIENT"
   | "UNAUTHENTICATED"
+  | "TOKEN_EXPIRED"
+  | "OTP_INVALID"
+  | "OTP_EXPIRED"
+  | "REFRESH_TOKEN_INVALID"
+  | "REFRESH_TOKEN_EXPIRED"
+  | "RATE_LIMITED"
   | "ACCOUNT_RESTRICTED"
   | "CHECKIN_REQUIRED"
   | "NOT_FOUND"
@@ -143,6 +149,20 @@ export function decodeCursor<T>(raw: string | null, isValid: (v: unknown) => v i
  */
 export function publicOrigin(request: NextRequest): string {
   return (process.env.PUBLIC_BASE_URL ?? request.nextUrl.origin).replace(/\/+$/, "");
+}
+
+/** Reads a JSON object body, or throws 422. */
+export async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    throw validationError([{ field: "body", issue: "phải là JSON" }]);
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw validationError([{ field: "body", issue: "phải là một object JSON" }]);
+  }
+  return body as Record<string, unknown>;
 }
 
 /** Parses a finite number; returns null when missing or blank. */
