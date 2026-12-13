@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Image, Pressable, Text, View } from 'react-native';
 import { Screen } from '../../components/ui';
@@ -17,14 +16,8 @@ const HIGHLIGHTS = [
 ] as const;
 
 export function CheckInIntroScreen({ navigation }: ScreenProps<'CheckInIntro'>) {
-  const [notice, setNotice] = useState('');
-
   function handleFindLocations() {
-    if (navigation.getState().routeNames.includes('LocationVerification')) {
-      navigation.navigate('LocationVerification');
-      return;
-    }
-    setNotice('Màn hình tìm địa điểm check-in sẽ được kết nối ở bước tiếp theo.');
+    navigation.navigate('CheckInHome');
   }
 
   return (
@@ -81,7 +74,6 @@ export function CheckInIntroScreen({ navigation }: ScreenProps<'CheckInIntro'>) 
               </View>
             </View>
           ))}
-          {!!notice && <Text style={authStyles.feedbackText}>{notice}</Text>}
         </View>
 
         <View style={checkInIntroStyles.actions}>

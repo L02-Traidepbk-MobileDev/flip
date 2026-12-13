@@ -1,68 +1,198 @@
-import { useState } from 'react';
-import * as ImagePicker from 'expo-image-picker';
-import { Image, Platform } from 'react-native';
-import { Button, Copy, Field, Screen, Title } from '../../components/ui';
+import { useRef, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { ActivityIndicator, Image, Linking, Pressable, StatusBar, Text, TextInput, View } from 'react-native';
 import type { ScreenProps } from '../../navigation/types';
-import { api } from '../../services/api';
+import {
+  ApiError,
+  createIdempotencyKey,
+  createMomentRequest,
+  type LocationSnapshot,
+} from '../../services/api';
 import { useSession } from '../../services/session';
-import { useRequest } from '../../services/useRequest';
+import { colors } from '../../theme/tokens';
+import { CheckInScaffold } from './CheckInShared';
+import { checkInSharedStyles } from './CheckInShared.styles';
+import { checkInScreenStyles } from './CheckInScreens.styles';
+import { captureVerifiedLocation, isLocationExpired } from './useDeviceLocation';
 
 export function CreateMomentScreen({ route, navigation }: ScreenProps<'CreateMoment'>) {
-    const [photo, setPhoto] = useState<ImagePicker.ImagePickerAsset>();
-    const [caption, setCaption] = useState('');
-    const token = useSession().session!.token;
-    const { busy, error, run } = useRequest();
+  const { photoUri, mimeType, fileName, ...venue } = route.params;
+  const { session, activeCheckin, setActiveCheckin } = useSession();
 
-    function choosePhoto(camera: boolean) {
-        void run(async () => {
-            if (camera && Platform.OS !== 'web') {
-                const permission = await ImagePicker.requestCameraPermissionsAsync();
-                if (!permission.granted) throw new Error('Hãy cấp quyền camera.');
-            }
-            const result = camera
-                ? await ImagePicker.launchCameraAsync({ quality: 0.75 })
-                : await ImagePicker.launchImageLibraryAsync({ quality: 0.75 });
-            if (result.canceled) return;
-            const selected = result.assets[0];
-            const mime = selected.file?.type || selected.mimeType;
-            if (mime && !['image/jpeg', 'image/png'].includes(mime)) throw new Error('Chọn ảnh JPEG hoặc PNG.');
-            if ((selected.file?.size ?? selected.fileSize ?? 0) > 2 * 1024 * 1024) throw new Error('Ảnh tối đa 2 MB.');
-            setPhoto(selected);
-        });
+  const [caption, setCaption] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [permissionDenied, setPermissionDenied] = useState(false);
+  const [confirmVenueSwitch, setConfirmVenueSwitch] = useState(false);
+  const idempotencyKeyRef = useRef(createIdempotencyKey());
+
+  async function resolveFreshLocation(): Promise<LocationSnapshot | null> {
+    if (
+      venue.accuracy != null &&
+      venue.capturedAt &&
+      !isLocationExpired(venue.capturedAt)
+    ) {
+      return {
+        latitude: venue.latitude,
+        longitude: venue.longitude,
+        accuracy: venue.accuracy,
+        capturedAt: venue.capturedAt,
+      };
     }
 
-    function publish() {
-        if (!photo) return;
-        void run(async () => {
-            const { locationId, latitude, longitude } = route.params;
-            const form = new FormData();
-            form.append('locationId', locationId);
-            form.append('latitude', String(latitude));
-            form.append('longitude', String(longitude));
-            form.append('caption', caption);
-            if (Platform.OS === 'web') {
-                const file = photo.file ?? await (await fetch(photo.uri)).blob();
-                form.append('photo', file, photo.fileName ?? 'moment.jpg');
-            } else {
-                const type = photo.mimeType || (/\.png$/i.test(photo.fileName ?? photo.uri) ? 'image/png' : 'image/jpeg');
-                const nativeFile = { uri: photo.uri, type, name: photo.fileName || (type === 'image/png' ? 'moment.png' : 'moment.jpg') };
-                form.append('photo', nativeFile as unknown as Blob);
-            }
-            await api('/check-ins', token, form);
-            navigation.reset({ index: 0, routes: [{ name: 'Discovery' }] });
-        });
+    const refreshed = await captureVerifiedLocation();
+    if (!refreshed.ok) {
+      setPermissionDenied(refreshed.reason === 'denied');
+      setError(refreshed.message);
+      return null;
     }
+    return refreshed.snapshot;
+  }
 
-    return (
-        <Screen>
-            <Title>Khoảnh khắc của bạn</Title>
-            {photo && <Image accessibilityLabel="Ảnh xem trước" source={{ uri: photo.uri }} style={{ width: '100%', aspectRatio: 1, borderRadius: 20 }} />}
-            {Platform.OS !== 'web' && <Button secondary label="Chụp ảnh" disabled={busy} onPress={() => choosePhoto(true)} />}
-            <Button secondary label="Chọn ảnh JPEG hoặc PNG" disabled={busy} onPress={() => choosePhoto(false)} />
-            <Field accessibilityLabel="Caption" placeholder="Caption" value={caption} onChangeText={setCaption} />
-            <Copy>{[...caption].length}/50 ký tự</Copy>
-            {!!error && <Copy error>{error}</Copy>}
-            <Button label={busy ? 'Đang xử lý…' : 'Đăng khoảnh khắc'} disabled={!photo || busy || [...caption].length > 50} onPress={publish} />
-        </Screen>
-    );
+  async function handleSend() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setPermissionDenied(false);
+
+    try {
+      const locationSnapshot = await resolveFreshLocation();
+      if (!locationSnapshot) {
+        return;
+      }
+
+      if (!session?.token) {
+        const nextCount =
+          activeCheckin && activeCheckin.venue.id === venue.id
+            ? activeCheckin.momentCount + 1
+            : 1;
+        setActiveCheckin({ venue, momentCount: nextCount });
+        navigation.reset({
+          index: 0,
+          routes: [{ name: 'CheckedIn', params: { ...venue, momentCount: nextCount } }],
+        });
+        return;
+      }
+
+      const res = await createMomentRequest(
+        {
+          photo: { uri: photoUri, mimeType, fileName },
+          venueId: venue.id,
+          location: locationSnapshot,
+          caption,
+          confirmVenueSwitch,
+          idempotencyKey: idempotencyKeyRef.current,
+        },
+        session.token,
+      );
+
+      const nextCount = res.checkin.activeMomentCount;
+      setActiveCheckin({ venue, momentCount: nextCount });
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'CheckedIn', params: { ...venue, momentCount: nextCount } }],
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'VENUE_SWITCH_CONFIRMATION_REQUIRED') {
+        setConfirmVenueSwitch(true);
+        setError('Bạn đang check-in ở nơi khác. Bấm gửi thêm lần nữa để xác nhận đổi địa điểm.');
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'VENUE_OUT_OF_RANGE') {
+        setError('Bạn đã di chuyển ra ngoài phạm vi 150 m của địa điểm này.');
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'LOCATION_ACCURACY_INSUFFICIENT') {
+        setError('GPS chưa đủ chính xác, hãy ra chỗ thoáng và thử lại.');
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'LOCATION_UNAVAILABLE') {
+        setError('Vị trí đã hết hạn quá 5 phút. Bấm gửi lại để lấy GPS mới.');
+        return;
+      }
+      setError(err instanceof Error ? err.message : 'Không thể đăng khoảnh khắc.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <CheckInScaffold>
+      <StatusBar barStyle="dark-content" />
+      <View style={checkInScreenStyles.previewBody}>
+        <View style={checkInScreenStyles.previewVenuePill}>
+          <Ionicons color={colors.primary} name="location" size={14} />
+          <Text numberOfLines={1} style={checkInScreenStyles.previewVenueText}>
+            {venue.name}
+          </Text>
+        </View>
+
+        <View style={checkInScreenStyles.previewCard}>
+          <Image
+            accessibilityLabel="Ảnh khoảnh khắc vừa chọn"
+            resizeMode="cover"
+            source={{ uri: photoUri }}
+            style={checkInScreenStyles.previewImage}
+          />
+          <View style={checkInScreenStyles.captionOverlayWrap}>
+            <View style={checkInScreenStyles.captionOverlay}>
+              <TextInput
+                accessibilityLabel="Mood hôm nay"
+                editable={!busy}
+                maxLength={50}
+                placeholder="Nhập mood của bạn hôm nay"
+                placeholderTextColor="rgba(255, 255, 255, 0.78)"
+                style={checkInScreenStyles.captionInput}
+                value={caption}
+                onChangeText={setCaption}
+              />
+            </View>
+          </View>
+        </View>
+
+        {!!error && (
+          <View style={checkInScreenStyles.locationAlertCard}>
+            <Text style={checkInScreenStyles.locationAlertText}>{error}</Text>
+            {permissionDenied && (
+              <View style={checkInScreenStyles.locationAlertActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void Linking.openSettings()}
+                  style={({ pressed }) => [checkInScreenStyles.inlineChipBtn, pressed && checkInSharedStyles.pressed]}
+                >
+                  <Text style={checkInScreenStyles.inlineChipText}>Mở Cài đặt</Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        )}
+
+        <View style={checkInScreenStyles.previewActions}>
+          <Pressable
+            accessibilityLabel="Hủy và chọn lại ảnh"
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => navigation.goBack()}
+            style={({ pressed }) => [checkInScreenStyles.previewIconBtn, pressed && checkInSharedStyles.pressed]}
+          >
+            <Ionicons color={colors.text} name="close" size={24} />
+          </Pressable>
+
+          <Pressable
+            accessibilityLabel="Đăng khoảnh khắc"
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void handleSend()}
+            style={({ pressed }) => [checkInScreenStyles.sendIconBtn, pressed && checkInSharedStyles.pressed]}
+          >
+            {busy ? (
+              <ActivityIndicator color={colors.primary} size="small" />
+            ) : (
+              <Ionicons color={colors.primary} name="paper-plane-outline" size={22} />
+            )}
+          </Pressable>
+        </View>
+      </View>
+    </CheckInScaffold>
+  );
 }

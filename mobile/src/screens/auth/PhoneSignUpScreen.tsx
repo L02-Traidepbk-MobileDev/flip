@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { Button, Screen } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
+import { ApiError, formatPhoneE164, requestOtpApi } from '../../services/api';
 import { FlipHeader } from './AuthShared';
 import { authStyles } from './AuthShared.styles';
 import { phoneStyles } from './PhoneAuth.styles';
@@ -12,8 +13,12 @@ export function PhoneSignUpScreen({ navigation }: ScreenProps<'PhoneSignUp'>) {
   const [nickname, setNickname] = useState('');
   const [phoneError, setPhoneError] = useState('');
   const [nicknameError, setNicknameError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [requestError, setRequestError] = useState('');
+  const [offlineAllowed, setOfflineAllowed] = useState(false);
 
-  function handleContinue() {
+  async function handleContinue() {
+    if (busy) return;
     const nextPhoneError = validatePhoneNumber(phone);
     const nextNicknameError = validateNickname(nickname);
     setPhoneError(nextPhoneError);
@@ -21,7 +26,31 @@ export function PhoneSignUpScreen({ navigation }: ScreenProps<'PhoneSignUp'>) {
     if (nextPhoneError || nextNicknameError) {
       return;
     }
-    navigation.navigate('CheckInIntro');
+
+    const trimmedNickname = nickname.trim();
+    const e164Phone = formatPhoneE164(phone);
+    setBusy(true);
+    setRequestError('');
+    setOfflineAllowed(false);
+
+    try {
+      const res = await requestOtpApi({ phone: e164Phone, displayName: trimmedNickname });
+      navigation.navigate('OtpVerification', {
+        phone,
+        e164Phone,
+        nickname: trimmedNickname,
+        resendAvailableAt: res.resendAvailableAt,
+      });
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setRequestError(err.message);
+      } else {
+        setRequestError('Không kết nối được máy chủ để gửi OTP.');
+        setOfflineAllowed(true);
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -35,6 +64,7 @@ export function PhoneSignUpScreen({ navigation }: ScreenProps<'PhoneSignUp'>) {
         <View style={[phoneStyles.form, phoneStyles.topAlignedForm]}>
           <AuthInputField
             accessibilityLabel="Số điện thoại"
+            editable={!busy}
             error={phoneError}
             keyboardType="number-pad"
             label="Số điện thoại"
@@ -45,11 +75,13 @@ export function PhoneSignUpScreen({ navigation }: ScreenProps<'PhoneSignUp'>) {
             onChangeText={(text) => {
               setPhone(text);
               if (phoneError) setPhoneError('');
+              if (requestError) setRequestError('');
             }}
           />
 
           <AuthInputField
             accessibilityLabel="Biệt danh"
+            editable={!busy}
             error={nicknameError}
             label="Biệt danh"
             maxLength={30}
@@ -60,12 +92,34 @@ export function PhoneSignUpScreen({ navigation }: ScreenProps<'PhoneSignUp'>) {
             onChangeText={(text) => {
               setNickname(text);
               if (nicknameError) setNicknameError('');
+              if (requestError) setRequestError('');
             }}
           />
+
+          {!!requestError && (
+            <View>
+              <Text style={phoneStyles.errorText}>{requestError}</Text>
+              {offlineAllowed && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() =>
+                    navigation.navigate('OtpVerification', {
+                      phone,
+                      e164Phone: formatPhoneE164(phone),
+                      nickname: nickname.trim(),
+                    })
+                  }
+                  style={({ pressed }) => [authStyles.secondaryLink, pressed && authStyles.pressed]}
+                >
+                  <Text style={authStyles.backLinkText}>Tiếp tục xem trước (chưa nối server)</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
         </View>
 
         <View style={phoneStyles.actions}>
-          <Button label="Tiếp tục" onPress={handleContinue} />
+          <Button disabled={busy} label={busy ? 'Đang gửi mã...' : 'Tiếp tục'} onPress={() => void handleContinue()} />
         </View>
       </View>
     </Screen>

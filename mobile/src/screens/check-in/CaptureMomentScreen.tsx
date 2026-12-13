@@ -1,0 +1,266 @@
+import { type ComponentType, type RefObject, useEffect, useRef, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  CameraView,
+  useCameraPermissions,
+  type CameraType,
+  type CameraViewProps,
+  type FlashMode,
+} from 'expo-camera';
+import * as ImageManipulator from 'expo-image-manipulator';
+import * as ImagePicker from 'expo-image-picker';
+import { ActivityIndicator, Linking, Platform, Pressable, StatusBar, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import type { ScreenProps } from '../../navigation/types';
+import { colors } from '../../theme/tokens';
+import { checkInSharedStyles } from './CheckInShared.styles';
+import { checkInScreenStyles } from './CheckInScreens.styles';
+
+type CameraHandle = {
+  takePictureAsync: (options?: {
+    quality?: number;
+    isImageMirror?: boolean;
+  }) => Promise<{ uri: string } | undefined>;
+};
+
+const LiveCameraView = CameraView as unknown as ComponentType<
+  CameraViewProps & { ref?: RefObject<CameraHandle | null> }
+>;
+
+export function CaptureMomentScreen({ route, navigation }: ScreenProps<'CaptureMoment'>) {
+  const venue = route.params;
+  const cameraRef = useRef<CameraHandle | null>(null);
+  const [permission, requestPermission] = useCameraPermissions();
+  const [facing, setFacing] = useState<CameraType>('back');
+  const [flash, setFlash] = useState<FlashMode>('off');
+  const [cameraReady, setCameraReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (permission && !permission.granted && permission.canAskAgain) {
+      void requestPermission();
+    }
+  }, [permission, requestPermission]);
+
+  async function handleSnap() {
+    if (busy) return;
+    setError('');
+
+    if (!permission?.granted) {
+      const next = await requestPermission();
+      if (!next.granted) {
+        setError('Cần cấp quyền camera để chụp khoảnh khắc.');
+        return;
+      }
+      return;
+    }
+
+    if (!cameraReady || !cameraRef.current) {
+      setError('Camera đang khởi động, vui lòng thử lại sau giây lát.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 0.78,
+        ...(Platform.OS === 'web' ? { isImageMirror: facing === 'front' } : {}),
+      });
+      if (!photo?.uri) {
+        throw new Error('Không chụp được ảnh.');
+      }
+
+      let finalUri = photo.uri;
+      if (facing === 'front' && Platform.OS !== 'web') {
+        const manipulated = await ImageManipulator.manipulateAsync(
+          photo.uri,
+          [{ flip: ImageManipulator.FlipType.Horizontal }],
+          { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG },
+        );
+        finalUri = manipulated.uri;
+      }
+
+      navigation.navigate('CreateMoment', {
+        ...venue,
+        photoUri: finalUri,
+        mimeType: 'image/jpeg',
+        fileName: `moment-${Date.now()}.jpg`,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không chụp được ảnh từ camera.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePickFromGallery() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ quality: 0.78 });
+      if (result.canceled) return;
+      const selected = result.assets[0];
+      const mime = selected.file?.type || selected.mimeType;
+      if (mime && !['image/jpeg', 'image/png', 'image/webp'].includes(mime)) {
+        throw new Error('Vui lòng chọn ảnh JPEG, PNG hoặc WebP.');
+      }
+      if ((selected.file?.size ?? selected.fileSize ?? 0) > 10 * 1024 * 1024) {
+        throw new Error('Ảnh tối đa 10 MB.');
+      }
+
+      navigation.navigate('CreateMoment', {
+        ...venue,
+        photoUri: selected.uri,
+        mimeType: mime ?? undefined,
+        fileName: selected.fileName ?? undefined,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể chọn ảnh từ thư viện.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleFacing() {
+    setFacing((prev) => (prev === 'back' ? 'front' : 'back'));
+  }
+
+  function toggleFlash() {
+    setFlash((prev) => (prev === 'off' ? 'on' : 'off'));
+  }
+
+  return (
+    <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={checkInScreenStyles.cameraShell}>
+      <StatusBar barStyle="light-content" />
+
+      <View style={checkInScreenStyles.cameraContainer}>
+        <View style={checkInScreenStyles.cameraTopBar}>
+          <Pressable
+            accessibilityLabel="Quay lại"
+            accessibilityRole="button"
+            onPress={() => navigation.goBack()}
+            style={({ pressed }) => [checkInScreenStyles.cameraTopBtn, pressed && checkInSharedStyles.pressed]}
+          >
+            <Ionicons color={colors.onPrimary} name="arrow-back" size={20} />
+          </Pressable>
+
+          <View style={checkInScreenStyles.cameraVenuePill}>
+            <Ionicons color={colors.primary} name="location" size={14} />
+            <Text numberOfLines={1} style={checkInScreenStyles.cameraVenueText}>
+              {venue.name}
+            </Text>
+          </View>
+
+          <Pressable
+            accessibilityLabel={flash === 'on' ? 'Tắt đèn flash' : 'Bật đèn flash'}
+            accessibilityRole="button"
+            onPress={toggleFlash}
+            style={({ pressed }) => [
+              checkInScreenStyles.cameraTopBtn,
+              flash === 'on' && checkInScreenStyles.cameraTopBtnActive,
+              pressed && checkInSharedStyles.pressed,
+            ]}
+          >
+            <Ionicons
+              color={flash === 'on' ? colors.primary : colors.onPrimary}
+              name={flash === 'on' ? 'flash' : 'flash-off-outline'}
+              size={19}
+            />
+          </Pressable>
+        </View>
+
+        <View style={checkInScreenStyles.cameraBody}>
+          <View style={checkInScreenStyles.viewfinder}>
+            {!permission ? (
+              <View style={checkInScreenStyles.viewfinderHint}>
+                <ActivityIndicator color={colors.primary} size="large" />
+                <Text style={checkInScreenStyles.viewfinderHintText}>Đang khởi tạo camera...</Text>
+              </View>
+            ) : permission.granted ? (
+              <LiveCameraView
+                ref={cameraRef}
+                facing={facing}
+                flash={flash}
+                mirror={false}
+                onCameraReady={() => setCameraReady(true)}
+                onMountError={() => setError('Không mở được camera trên thiết bị này.')}
+                style={checkInScreenStyles.cameraPreview}
+              />
+            ) : (
+              <View style={checkInScreenStyles.viewfinderHint}>
+                <Ionicons color="rgba(255, 255, 255, 0.72)" name="camera-outline" size={38} />
+                <Text style={checkInScreenStyles.viewfinderHintText}>
+                  Cấp quyền Camera để chụp khoảnh khắc trực tiếp tại {venue.name}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    if (permission.canAskAgain) {
+                      void requestPermission();
+                    } else {
+                      void Linking.openSettings();
+                    }
+                  }}
+                  style={({ pressed }) => [checkInScreenStyles.cameraPermissionBtn, pressed && checkInSharedStyles.pressed]}
+                >
+                  <Text style={checkInScreenStyles.cameraPermissionBtnText}>
+                    {permission.canAskAgain ? 'Bật Camera' : 'Mở Cài đặt'}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+
+            {!!error && (
+              <View style={checkInScreenStyles.cameraErrorPill}>
+                <Text style={checkInScreenStyles.cameraErrorText}>{error}</Text>
+              </View>
+            )}
+          </View>
+        </View>
+
+        <View style={checkInScreenStyles.cameraBottomSection}>
+          <View style={checkInScreenStyles.captureControls}>
+            <Pressable
+              accessibilityLabel="Chọn ảnh từ thư viện"
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void handlePickFromGallery()}
+              style={({ pressed }) => [checkInScreenStyles.galleryButton, pressed && checkInSharedStyles.pressed]}
+            >
+              <Ionicons color={colors.onPrimary} name="images-outline" size={22} />
+            </Pressable>
+
+            <Pressable
+              accessibilityLabel="Chụp ảnh khoảnh khắc"
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void handleSnap()}
+              style={({ pressed }) => [
+                checkInScreenStyles.shutterOuter,
+                (pressed || busy) && checkInSharedStyles.pressed,
+              ]}
+            >
+              {busy ? (
+                <ActivityIndicator color={colors.onPrimary} size="small" />
+              ) : (
+                <View style={checkInScreenStyles.shutterInner} />
+              )}
+            </Pressable>
+
+            <Pressable
+              accessibilityLabel="Đổi camera trước sau"
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={toggleFacing}
+              style={({ pressed }) => [checkInScreenStyles.galleryButton, pressed && checkInSharedStyles.pressed]}
+            >
+              <Ionicons color={colors.onPrimary} name="camera-reverse-outline" size={22} />
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </SafeAreaView>
+  );
+}

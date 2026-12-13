@@ -1,0 +1,91 @@
+import { useEffect, useState } from 'react';
+import { Image, type ImageProps, type ImageSourcePropType, Platform } from 'react-native';
+import { resolveApiUrl } from '../services/api';
+
+type ProtectedImageProps = Omit<ImageProps, 'source'> & {
+  uri?: string | null;
+  fallbackSource?: ImageSourcePropType;
+  token?: string | null;
+};
+
+/**
+ * Renders either a local bundled asset (`fallbackSource`) or a protected API image URL.
+ * On web, `<img>` cannot send `Authorization` headers directly, so we fetch a Blob first.
+ */
+export function ProtectedImage({
+  uri,
+  fallbackSource,
+  token,
+  ...rest
+}: ProtectedImageProps) {
+  const [webBlobUrl, setWebBlobUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const resolvedUrl = uri ? resolveApiUrl(uri) : null;
+
+  useEffect(() => {
+    setFailed(false);
+
+    if (Platform.OS !== 'web' || !resolvedUrl) {
+      setWebBlobUrl(null);
+      return;
+    }
+
+    // External non-API or data/blob URLs can be rendered directly without custom headers.
+    if (/^(data:|blob:)/i.test(resolvedUrl) || !token) {
+      setWebBlobUrl(resolvedUrl);
+      return;
+    }
+
+    let cancelled = false;
+    let createdUrl: string | null = null;
+
+    fetch(resolvedUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error('Image fetch failed');
+        return res.blob();
+      })
+      .then((blob) => {
+        if (cancelled) return;
+        createdUrl = URL.createObjectURL(blob);
+        setWebBlobUrl(createdUrl);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFailed(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [resolvedUrl, token]);
+
+  if (failed || !resolvedUrl) {
+    return fallbackSource ? <Image {...rest} source={fallbackSource} /> : null;
+  }
+
+  if (Platform.OS === 'web') {
+    const src = webBlobUrl;
+    if (!src) {
+      return fallbackSource ? <Image {...rest} source={fallbackSource} /> : null;
+    }
+    return <Image {...rest} onError={() => setFailed(true)} source={{ uri: src }} />;
+  }
+
+  return (
+    <Image
+      {...rest}
+      onError={() => setFailed(true)}
+      source={{
+        uri: resolvedUrl,
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      }}
+    />
+  );
+}
