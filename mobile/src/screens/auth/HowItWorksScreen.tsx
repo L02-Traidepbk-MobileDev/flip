@@ -60,7 +60,12 @@ export function HowItWorksScreen({ navigation }: ScreenProps<'HowItWorks'>) {
   const [notice, setNotice] = useState('');
 
   function handleStartCheckIn() {
-    if (navigation.getState().routeNames.includes('LocationVerification')) {
+    const routes = navigation.getState().routeNames;
+    if (routes.includes('CheckInHome')) {
+      navigation.navigate('CheckInHome');
+      return;
+    }
+    if (routes.includes('LocationVerification')) {
       navigation.navigate('LocationVerification');
       return;
     }

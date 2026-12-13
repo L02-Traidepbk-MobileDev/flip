@@ -17,8 +17,13 @@ export function validatePhoneNumber(value: string): string {
 }
 
 export function validateNickname(value: string): string {
-  if (!value.trim()) {
+  const trimmed = value.trim();
+  const length = [...trimmed].length;
+  if (length === 0) {
     return 'Vui lòng nhập biệt danh.';
+  }
+  if (length < 2 || length > 30) {
+    return 'Biệt danh phải dài từ 2 đến 30 ký tự.';
   }
   return '';
 }

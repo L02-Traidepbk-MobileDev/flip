@@ -1,81 +1,573 @@
-import { useState } from 'react';
-import { Image } from 'react-native';
-import { Button, Card, Copy, Screen, Title } from '../../components/ui';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
+import { ActivityIndicator, Animated, PanResponder, Pressable, Text, View } from 'react-native';
+import { ProtectedImage } from '../../components/ProtectedImage';
+import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
-import { api, type Moment } from '../../services/api';
+import {
+  ApiError,
+  createIdempotencyKey,
+  getCurrentCheckinApi,
+  getDiscoveryDeckApi,
+  reactToMomentApi,
+} from '../../services/api';
 import { useSession } from '../../services/session';
-import { useFeed } from '../../services/useFeed';
-import { useRequest } from '../../services/useRequest';
+import { colors } from '../../theme/tokens';
+import { CheckInScaffold } from '../check-in/CheckInShared';
+import { checkInSharedStyles } from '../check-in/CheckInShared.styles';
+import { discoveryStyles } from './DiscoveryScreen.styles';
 
-type Discovery = { checkedIn: boolean; moments: Moment[] };
-type OpenMoment = Moment & { photo: string };
+type DeckItem = {
+  id: string;
+  authorName: string;
+  caption: string;
+  venueLabel: string;
+  photoUrl?: string;
+  expiresAt?: string;
+  fallbackImage: ReturnType<typeof require>;
+  isDemo?: boolean;
+};
 
-export default function DiscoveryScreen({ navigation }: ScreenProps<'Discovery'>) {
-    const token = useSession().session!.token;
-    const feed = useFeed<Discovery>('/discoveries', token);
-    const { busy, error, run } = useRequest();
-    const [opened, setOpened] = useState<OpenMoment>();
-    const [seen, setSeen] = useState<string[]>([]);
-    const [matchId, setMatchId] = useState<string | null>(null);
-    const next = feed.data?.moments.find((moment) => !seen.includes(moment.id));
+const BACKDROP_CARD_LAYERS: {
+  backgroundColor: string;
+  borderColor: string;
+  rotate: string;
+  translateX: number;
+  translateY: number;
+}[] = [
+  { backgroundColor: '#FFE6EE', borderColor: '#F7C6D6', rotate: '4deg', translateX: 7, translateY: -4 },
+  { backgroundColor: '#EDEFF7', borderColor: '#D6DCF0', rotate: '-5deg', translateX: -7, translateY: 5 },
+  { backgroundColor: '#FFF1F6', borderColor: '#F6CFD9', rotate: '7deg', translateX: 12, translateY: 4 },
+  { backgroundColor: '#E7EBF5', borderColor: '#CFD6EB', rotate: '-8deg', translateX: -12, translateY: -3 },
+  { backgroundColor: '#FCE4EC', borderColor: '#F1BDD0', rotate: '2.5deg', translateX: 4, translateY: 9 },
+];
 
-    function open(id: string) {
-        void run(async () => {
-            const moment = await api<OpenMoment>('/moments/' + id + '/open', token, {});
-            setOpened(moment);
-            setSeen((ids) => [...ids, id]);
-            feed.refresh();
-        });
+const DEMO_MOMENTS: DeckItem[] = [
+  {
+    id: 'm1',
+    authorName: 'Thảo',
+    caption: 'Có ai cùng ôn thi cuối kỳ không? ☕',
+    venueLabel: 'Tòa H6 · Bách khoa',
+    fallbackImage: require('../../../assets/auth/step2.png'),
+    isDemo: true,
+  },
+  {
+    id: 'm2',
+    authorName: 'Minh',
+    caption: 'Cùng học nhóm ở đây nhé! 📚',
+    venueLabel: 'Tòa H6 · Bách khoa',
+    fallbackImage: require('../../../assets/auth/step3.png'),
+    isDemo: true,
+  },
+];
+
+function formatRemainingTime(expiresAtIso?: string, fallback?: string): string {
+  if (!expiresAtIso) return fallback ?? '1g 12p';
+  const diffMs = new Date(expiresAtIso).getTime() - Date.now();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return '0p';
+  const totalMinutes = Math.max(1, Math.ceil(diffMs / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0) {
+    return `${hours}g ${minutes}p`;
+  }
+  return `${minutes}p`;
+}
+
+export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Discovery'>) {
+  const { session } = useSession();
+  const venueName = route.params?.venueName ?? 'Tòa H6 · Bách khoa';
+  const remainingTimeParam = route.params?.remainingTime ?? '1g 12p';
+  const fromLikedNotification = route.params?.fromLikedNotification ?? false;
+  const paramUnavailable = route.params?.unavailable ?? false;
+
+  const [cards, setCards] = useState<DeckItem[]>(DEMO_MOMENTS);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [reacting, setReacting] = useState(false);
+  const [requiresCheckin, setRequiresCheckin] = useState(false);
+  const [restrictionMessage, setRestrictionMessage] = useState('');
+  const [unavailable, setUnavailable] = useState(paramUnavailable);
+  const [activeVenueLabel, setActiveVenueLabel] = useState(venueName);
+  const [notice, setNotice] = useState('');
+  const swipeX = useRef(new Animated.Value(0)).current;
+
+  const swipeRotate = swipeX.interpolate({
+    inputRange: [-180, 0, 180],
+    outputRange: ['-8deg', '0deg', '8deg'],
+    extrapolate: 'clamp',
+  });
+
+  useEffect(() => {
+    swipeX.setValue(0);
+  }, [currentIndex, swipeX]);
+
+  const loadDeck = useCallback(async () => {
+    if (!session?.token || paramUnavailable) {
+      setCards(DEMO_MOMENTS);
+      setNextCursor(null);
+      setRequiresCheckin(false);
+      setRestrictionMessage('');
+      return;
     }
 
-    function respond(id: string, vote: 'like' | 'pass' | 'report') {
-        void run(async () => {
-            if (vote === 'report') {
-                await api('/moments/' + id + '/report', token, {});
-            } else {
-                const result = await api<{ matchId: string | null }>('/moments/' + id + '/vote', token, { vote });
-                setMatchId(result.matchId);
-            }
-            setOpened(undefined);
-            feed.refresh();
-        });
+    setLoading(true);
+    setRequiresCheckin(false);
+    setRestrictionMessage('');
+    setNotice('');
+
+    try {
+      const [deckRes, checkinRes] = await Promise.all([
+        getDiscoveryDeckApi(session.token),
+        getCurrentCheckinApi(session.token).catch(() => null),
+      ]);
+
+      if (checkinRes?.checkin) {
+        setActiveVenueLabel(checkinRes.checkin.venue.name);
+      }
+
+      const mapped: DeckItem[] = deckRes.data.map((item, idx) => ({
+        id: item.id,
+        authorName: 'Ẩn danh',
+        caption: item.caption || 'Đang ở đây ngay lúc này ✨',
+        venueLabel: item.venue.name,
+        photoUrl: item.photoUrl,
+        expiresAt: item.expiresAt,
+        fallbackImage:
+          idx % 2 === 0
+            ? require('../../../assets/auth/step2.png')
+            : require('../../../assets/auth/step3.png'),
+      }));
+
+      setCards(mapped);
+      setNextCursor(deckRes.page.hasMore ? deckRes.page.nextCursor : null);
+      setCurrentIndex(0);
+      setUnavailable(false);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        if (error.status === 403) {
+          setCards([]);
+          setNextCursor(null);
+          setRequiresCheckin(true);
+          if (error.code === 'ACCOUNT_RESTRICTED') {
+            setRestrictionMessage('Tài khoản đang bị hạn chế nên chưa thể khám phá.');
+          } else {
+            setRestrictionMessage(
+              error.message || 'Bạn cần check-in và có ít nhất 1 Moment đang hiển thị để khám phá.',
+            );
+          }
+          return;
+        }
+        setNotice(error.message);
+      } else {
+        // Offline / server not running -> keep demo deck smoothly
+        setCards(DEMO_MOMENTS);
+        setNextCursor(null);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [paramUnavailable, session?.token]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadDeck();
+    }, [loadDeck]),
+  );
+
+  useEffect(() => {
+    setUnavailable(paramUnavailable);
+    if (fromLikedNotification) {
+      setCurrentIndex(0);
+      setNotice('');
+    }
+  }, [fromLikedNotification, paramUnavailable]);
+
+  const currentMoment = cards[currentIndex];
+  const remainingTime = formatRemainingTime(currentMoment?.expiresAt, remainingTimeParam);
+  const remainingBehindCount = Math.max(0, cards.length - currentIndex - 1);
+  const visibleBackdrops = BACKDROP_CARD_LAYERS.slice(
+    0,
+    Math.min(remainingBehindCount, BACKDROP_CARD_LAYERS.length),
+  ).reverse();
+
+  const loadMoreIfNeeded = useCallback(
+    async (nextIdx: number) => {
+      if (!session?.token || !nextCursor || loadingMore || nextIdx < cards.length) {
+        return;
+      }
+      setLoadingMore(true);
+      try {
+        const res = await getDiscoveryDeckApi(session.token, nextCursor);
+        const existingIds = new Set(cards.map((c) => c.id));
+        const appended: DeckItem[] = res.data
+          .filter((item) => !existingIds.has(item.id))
+          .map((item, idx) => ({
+            id: item.id,
+            authorName: 'Ẩn danh',
+            caption: item.caption || 'Đang ở đây ngay lúc này ✨',
+            venueLabel: item.venue.name,
+            photoUrl: item.photoUrl,
+            expiresAt: item.expiresAt,
+            fallbackImage:
+              idx % 2 === 0
+                ? require('../../../assets/auth/step2.png')
+                : require('../../../assets/auth/step3.png'),
+          }));
+        if (appended.length > 0) {
+          setCards((prev) => [...prev, ...appended]);
+        }
+        setNextCursor(res.page.hasMore ? res.page.nextCursor : null);
+      } catch {
+        setNextCursor(null);
+      } finally {
+        setLoadingMore(false);
+      }
+    },
+    [cards, loadingMore, nextCursor, session?.token],
+  );
+
+  async function handleLike() {
+    if (!currentMoment || reacting) return;
+
+    if (fromLikedNotification && currentMoment.isDemo) {
+      navigation.navigate('Match', {
+        partnerName: currentMoment.authorName,
+        matchId: 'match-' + currentMoment.id,
+      });
+      return;
     }
 
-    return (
-        <Screen>
-            <Title>Khám phá khoảnh khắc</Title>
-            <Button secondary label="Kết nối" onPress={() => navigation.navigate('Match')} />
-            <Button secondary label="Hồ sơ và lịch sử" onPress={() => navigation.navigate('Profile')} />
-            {!!(error || feed.error) && <Copy error>{error || feed.error}</Copy>}
-            {matchId && (
-                <Card>
-                    <Copy>Hai bạn đã thích khoảnh khắc của nhau.</Copy>
-                    <Button label="Mở trò chuyện" onPress={() => {
-                        navigation.navigate('Chat', { matchId });
-                        setMatchId(null);
-                    }} />
-                </Card>
+    if (!session?.token || currentMoment.isDemo) {
+      const nextIdx = currentIndex + 1;
+      setNotice('');
+      setCurrentIndex(nextIdx);
+      return;
+    }
+
+    setReacting(true);
+    try {
+      const res = await reactToMomentApi(
+        currentMoment.id,
+        'like',
+        session.token,
+        createIdempotencyKey(),
+      );
+
+      if (res.matched && res.match) {
+        const nextIdx = currentIndex + 1;
+        setCurrentIndex(nextIdx);
+        void loadMoreIfNeeded(nextIdx);
+        navigation.navigate('Match', {
+          partnerName: res.match.partner.displayName,
+          matchId: res.match.id,
+          partnerAvatarUrl: res.match.partner.avatarUrl ?? currentMoment.photoUrl,
+        });
+        return;
+      }
+
+      const nextIdx = currentIndex + 1;
+      setNotice('');
+      setCurrentIndex(nextIdx);
+      void loadMoreIfNeeded(nextIdx);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        setUnavailable(true);
+      } else if (error instanceof ApiError) {
+        setNotice(error.message);
+      } else {
+        setNotice('Không thể gửi lượt thích lúc này.');
+      }
+    } finally {
+      setReacting(false);
+    }
+  }
+
+  function advanceCard(message?: string) {
+    if (reacting) return;
+
+    const targetMoment = currentMoment;
+    if (session?.token && targetMoment && !targetMoment.isDemo) {
+      void reactToMomentApi(
+        targetMoment.id,
+        'pass',
+        session.token,
+        createIdempotencyKey(),
+      ).catch(() => undefined);
+    }
+
+    const nextIdx = currentIndex + 1;
+    setNotice(message ?? '');
+    setCurrentIndex(nextIdx);
+    void loadMoreIfNeeded(nextIdx);
+  }
+
+  function handleResetDeck() {
+    setUnavailable(false);
+    setNotice('');
+    if (session?.token) {
+      void loadDeck();
+    } else {
+      setCurrentIndex(0);
+    }
+  }
+
+  const swipeHandlersRef = useRef({
+    onLike: () => {},
+    onPass: () => {},
+  });
+  swipeHandlersRef.current = {
+    onLike: () => {
+      void handleLike();
+    },
+    onPass: () => {
+      advanceCard();
+    },
+  };
+
+  const cardPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy),
+        onPanResponderMove: (_, g) => {
+          swipeX.setValue(g.dx);
+        },
+        onPanResponderRelease: (_, g) => {
+          if (g.dx > 85 || g.vx > 0.65) {
+            Animated.timing(swipeX, {
+              toValue: 320,
+              duration: 160,
+              useNativeDriver: true,
+            }).start(() => {
+              swipeX.setValue(0);
+              swipeHandlersRef.current.onLike();
+            });
+            return;
+          }
+          if (g.dx < -85 || g.vx < -0.65) {
+            Animated.timing(swipeX, {
+              toValue: -320,
+              duration: 160,
+              useNativeDriver: true,
+            }).start(() => {
+              swipeX.setValue(0);
+              swipeHandlersRef.current.onPass();
+            });
+            return;
+          }
+          Animated.spring(swipeX, {
+            toValue: 0,
+            useNativeDriver: true,
+            damping: 18,
+            stiffness: 220,
+          }).start();
+        },
+      }),
+    [swipeX],
+  );
+
+  return (
+    <CheckInScaffold
+      activeTab="discovery"
+      headerRightExtra={
+        <View style={discoveryStyles.timerRow}>
+          <Ionicons color={colors.primary} name="time-outline" size={13} />
+          <Text style={discoveryStyles.timerText}>{remainingTime}</Text>
+        </View>
+      }
+      title="Khám phá"
+    >
+      <View style={discoveryStyles.content}>
+        {loading ? (
+          <View style={discoveryStyles.deckArea}>
+            <View style={discoveryStyles.emptyCard}>
+              <ActivityIndicator color={colors.primary} size="large" />
+              <Text style={discoveryStyles.emptyTitle}>Đang tải Moment quanh bạn</Text>
+              <Text style={discoveryStyles.emptyBody}>Vui lòng chờ trong giây lát...</Text>
+            </View>
+          </View>
+        ) : requiresCheckin ? (
+          <View style={discoveryStyles.deckArea}>
+            <View style={discoveryStyles.emptyCard}>
+              <View style={discoveryStyles.emptyIconCircle}>
+                <Ionicons color={colors.primary} name="location-outline" size={30} />
+              </View>
+              <Text style={discoveryStyles.emptyTitle}>Cần Check-in để khám phá</Text>
+              <Text style={discoveryStyles.emptyBody}>{restrictionMessage}</Text>
+              <View style={discoveryStyles.emptyActions}>
+                <Button label="Check-in ngay" onPress={() => navigation.navigate('LocationVerification')} />
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => navigation.navigate('CheckInHome')}
+                  style={({ pressed }) => [discoveryStyles.resetLink, pressed && checkInSharedStyles.pressed]}
+                >
+                  <Text style={discoveryStyles.resetLinkText}>Về Check-in</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        ) : unavailable ? (
+          <View style={discoveryStyles.deckArea}>
+            <View style={discoveryStyles.emptyCard}>
+              <View style={discoveryStyles.emptyIconCircle}>
+                <Ionicons color={colors.primary} name="time-outline" size={32} />
+              </View>
+              <Text style={discoveryStyles.emptyTitle}>Moment không còn khả dụng</Text>
+              <Text style={discoveryStyles.emptyBody}>
+                Moment của người này đã hết hạn. Không còn ảnh hợp lệ để Like lại.
+              </Text>
+              <View style={discoveryStyles.emptyActions}>
+                <Button label="Khám phá Moment khác" onPress={handleResetDeck} />
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => navigation.navigate('Notifications')}
+                  style={({ pressed }) => [discoveryStyles.resetLink, pressed && checkInSharedStyles.pressed]}
+                >
+                  <Text style={discoveryStyles.resetLinkText}>Về Thông báo</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        ) : currentMoment ? (
+          <>
+            {fromLikedNotification && (
+              <View style={discoveryStyles.likedBanner}>
+                <Ionicons color={colors.primary} name="sparkles" size={13} />
+                <Text style={discoveryStyles.likedBannerText}>Moment của người đã Like bạn</Text>
+              </View>
             )}
-            {opened ? (
-                <Card>
-                    <Image accessibilityLabel="Ảnh khoảnh khắc" source={{ uri: opened.photo }} style={{ width: '100%', aspectRatio: 1 }} />
-                    <Copy>{opened.caption || opened.locationName}</Copy>
-                    <Button label="Thích" disabled={busy} onPress={() => respond(opened.id, 'like')} />
-                    <Button secondary label="Bỏ qua" disabled={busy} onPress={() => respond(opened.id, 'pass')} />
-                    <Button secondary label="Báo cáo ảnh" disabled={busy} onPress={() => respond(opened.id, 'report')} />
-                    <Button secondary label="Đóng ảnh" disabled={busy} onPress={() => setOpened(undefined)} />
-                </Card>
-            ) : feed.data?.checkedIn === false ? (
-                <Card>
-                    <Copy>Check-in để khám phá khoảnh khắc cùng địa điểm.</Copy>
-                    <Button label="Check-in ngay" onPress={() => navigation.navigate('LocationVerification')} />
-                </Card>
-            ) : next ? (
-                <Card>
-                    <Copy>{next.locationName} · Ảnh chỉ xem một lần</Copy>
-                    <Button label="Mở khoảnh khắc" disabled={busy} onPress={() => open(next.id)} />
-                </Card>
-            ) : feed.data ? <Copy>Chưa có khoảnh khắc mới.</Copy> : null}
-        </Screen>
-    );
+
+            <View style={discoveryStyles.deckArea}>
+              {visibleBackdrops.map((layer, idx) => (
+                <View
+                  key={`backdrop-${idx}-${layer.rotate}`}
+                  pointerEvents="none"
+                  style={[
+                    discoveryStyles.deckBackdropCard,
+                    {
+                      backgroundColor: layer.backgroundColor,
+                      borderColor: layer.borderColor,
+                      transform: [
+                        { rotate: layer.rotate },
+                        { translateX: layer.translateX },
+                        { translateY: layer.translateY },
+                      ],
+                    },
+                  ]}
+                />
+              ))}
+              <Animated.View
+                {...cardPanResponder.panHandlers}
+                style={[
+                  discoveryStyles.momentCardWrap,
+                  {
+                    transform: [{ translateX: swipeX }, { rotate: swipeRotate }],
+                  },
+                ]}
+              >
+                <Pressable
+                  accessibilityLabel="Chuyển sang thẻ khoảnh khắc tiếp theo"
+                  accessibilityRole="button"
+                  onPress={() => advanceCard()}
+                  style={discoveryStyles.momentCard}
+                >
+                  <ProtectedImage
+                    accessibilityLabel={currentMoment.caption}
+                    fallbackSource={currentMoment.fallbackImage}
+                    resizeMode="cover"
+                    style={discoveryStyles.momentImage}
+                    token={session?.token}
+                    uri={currentMoment.photoUrl}
+                  />
+
+                  <View style={discoveryStyles.topOverlayRow}>
+                    <View style={discoveryStyles.overlayPill}>
+                      <Text style={discoveryStyles.overlayPillText}>Ẩn danh</Text>
+                    </View>
+                    <View style={discoveryStyles.overlayPill}>
+                      <Text style={discoveryStyles.overlayPillText}>
+                        {currentIndex + 1}/{cards.length}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={discoveryStyles.bottomScrim}>
+                    <Text style={discoveryStyles.captionText}>{currentMoment.caption}</Text>
+                    <View style={discoveryStyles.locationPill}>
+                      <Ionicons color={colors.primary} name="location" size={13} />
+                      <Text style={discoveryStyles.locationPillText}>
+                        {route.params?.venueName ?? currentMoment.venueLabel}
+                      </Text>
+                    </View>
+                  </View>
+                </Pressable>
+              </Animated.View>
+            </View>
+
+            <View style={discoveryStyles.actionsSection}>
+              <View style={discoveryStyles.actionsRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={reacting}
+                  onPress={() => void handleLike()}
+                  style={({ pressed }) => [
+                    discoveryStyles.actionItem,
+                    (pressed || reacting) && checkInSharedStyles.pressed,
+                  ]}
+                >
+                  <View style={discoveryStyles.likeCircle}>
+                    <Ionicons color={colors.primary} name="heart-outline" size={22} />
+                  </View>
+                  <Text style={discoveryStyles.likeLabel}>{reacting ? 'Đang gửi...' : 'Like'}</Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={reacting}
+                  onPress={() => advanceCard()}
+                  style={({ pressed }) => [discoveryStyles.actionItem, pressed && checkInSharedStyles.pressed]}
+                >
+                  <View style={discoveryStyles.reportCircle}>
+                    <Ionicons color={colors.muted} name="flag-outline" size={20} />
+                  </View>
+                  <Text style={discoveryStyles.reportLabel}>Báo cáo</Text>
+                </Pressable>
+              </View>
+
+              <View style={discoveryStyles.feedbackSlot}>
+                {!!notice && <Text style={discoveryStyles.feedbackText}>{notice}</Text>}
+              </View>
+            </View>
+          </>
+        ) : (
+          <View style={discoveryStyles.deckArea}>
+            <View style={discoveryStyles.emptyCard}>
+              <View style={discoveryStyles.emptyIconCircle}>
+                <Ionicons color={colors.primary} name="albums-outline" size={30} />
+              </View>
+              <Text style={discoveryStyles.emptyTitle}>Đã xem hết Moment gần đây</Text>
+              <Text style={discoveryStyles.emptyBody}>
+                {loadingMore
+                  ? 'Đang tải thêm khoảnh khắc mới...'
+                  : `Hiện chưa có thêm khoảnh khắc mới tại ${activeVenueLabel}. Hãy quay lại sau hoặc đăng thêm Moment của bạn.`}
+              </Text>
+              <View style={discoveryStyles.emptyActions}>
+                <Button label="Quay lại Check-in" onPress={() => navigation.navigate('CheckInHome')} />
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={handleResetDeck}
+                  style={({ pressed }) => [discoveryStyles.resetLink, pressed && checkInSharedStyles.pressed]}
+                >
+                  <Text style={discoveryStyles.resetLinkText}>Tải lại thẻ bài</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        )}
+      </View>
+    </CheckInScaffold>
+  );
 }

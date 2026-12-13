@@ -22,7 +22,18 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-location",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Flip cần quyền vị trí để xác minh địa điểm check-in quanh bạn."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Flip cần quyền camera để chụp khoảnh khắc check-in."
+        }
+      ],
       "expo-image-picker",
       "expo-font"
     ]
