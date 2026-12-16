@@ -921,9 +921,12 @@ paths:
                   - checkin
                 properties:
                   checkin:
-                    allOf:
+                    oneOf:
                       - $ref: '#/components/schemas/Checkin'
-                    nullable: true
+                      - type: object
+                        nullable: true
+                        enum:
+                          - null
                     description: null khi không còn Moment hợp lệ và check-in đã kết thúc.
               examples:
                 checkinKept:
@@ -959,6 +962,8 @@ paths:
         xem đã Like/Pass/Report, tài khoản bị hạn chế, tài khoản có quan hệ Block (hai chiều) và cặp
         check-in đã từng Match (kể cả sau Unmatch). Nhiều Moment của cùng một người có thể cùng xuất hiện.
         Thẻ không tiết lộ danh tính hoặc vị trí chi tiết.
+        Sau Unmatch, hai bên chỉ có thể được khám phá lại khi cả hai đã có check-in mới,
+        nếu không có Block (quy tắc 5.1.C.4).
 
         Không có thẻ trả 200 `data = []` kèm `emptyReason` để phân biệt "Chưa có khoảnh khắc"
         (`no_moments`) với "Đã xem hết Moment" (`all_seen`); deck rỗng không phải lỗi. Lỗi tải (5xx) khác
@@ -1058,6 +1063,8 @@ paths:
 
         Moment đích hết hạn/bị xóa/bị ẩn, check-in bên kia mất hiệu lực hoặc có Block: 410, không ghi
         Like/Pass và không tạo Match.
+        Khi replay yêu cầu, không tạo dữ liệu trùng và không trả thông tin hồ sơ hoặc
+        kết nối mà người gọi đã mất quyền truy cập do Unmatch hoặc Block.
       operationId: reactToMoment
       parameters:
         - $ref: '#/components/parameters/MomentId'
@@ -1115,8 +1122,8 @@ paths:
                     match:
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key;
+                không thực thi lại thao tác và không vượt qua quyền truy cập hiện tại.
               schema:
                 type: boolean
               example: true
@@ -1163,8 +1170,8 @@ paths:
                     actionApplied: true
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key;
+                không thực thi lại thao tác và không vượt qua quyền truy cập hiện tại.
               schema:
                 type: boolean
               example: true
@@ -1267,9 +1274,9 @@ paths:
       tags:
         - Matches
       summary: Danh sách kết nối đang hoạt động
-      description: Liệt kê các Match đang hoạt động theo mức độ hoạt động gần nhất. Mỗi cặp tài khoản có
-        tối đa một kết nối đang hoạt động. Match không phụ thuộc thời hạn Moment/check-in; chỉ kết thúc
-        bởi Unmatch hoặc Block.
+      description: Liệt kê các Match đang hoạt động mà người gọi là một trong hai người tham gia,
+        theo mức độ hoạt động gần nhất. Mỗi cặp tài khoản có tối đa một kết nối đang hoạt động.
+        Match không phụ thuộc thời hạn Moment/check-in; chỉ kết thúc bởi Unmatch hoặc Block.
       operationId: listMatches
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -1335,9 +1342,9 @@ paths:
       tags:
         - Chat
       summary: Lấy tin nhắn
-      description: UC-11. Lấy tin nhắn của Match đang hoạt động, mới nhất trước. Server kiểm tra kết
-        nối còn hoạt động và không có Block; Unmatch/Block trả 403 CONNECTION_CLOSED. Hết hạn
-        Moment/check-in không kết thúc Chat.
+      description: UC-11. Lấy tin nhắn của Match đang hoạt động, mới nhất trước. Server kiểm tra người
+        gọi là một trong hai người tham gia Match, kết nối còn hoạt động và không có Block;
+        Unmatch/Block trả 403 CONNECTION_CLOSED. Hết hạn Moment/check-in không kết thúc Chat.
       operationId: listMessages
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -1372,11 +1379,13 @@ paths:
       tags:
         - Chat
       summary: Gửi tin nhắn
-      description: UC-11. Chỉ gửi khi Match đang hoạt động và không có Block; Unmatch/Block trước khi
-        gửi trả 403 CONNECTION_CLOSED. Tin nhắn phải có nội dung không rỗng. Client hiển thị "đang gửi"
+      description: UC-11. Chỉ người tham gia Match được gửi tin nhắn khi Match đang hoạt động và
+        không có Block; Unmatch/Block trước khi gửi trả 403 CONNECTION_CLOSED. Tin nhắn phải có
+        nội dung không rỗng. Client hiển thị "đang gửi"
         và chỉ chuyển "đã gửi" khi nhận 201; lỗi thì hiển thị thất bại và cho thử lại với cùng
-        Idempotency-Key (không tạo tin trùng). Không đặt giới hạn ký tự tối đa cho tin nhắn theo nghiệp
-        vụ.
+        Idempotency-Key (không tạo tin trùng). Không đặt giới hạn ký tự tối đa cho tin nhắn theo nghiệp vụ.
+        Gửi lại cùng một yêu cầu không tạo tin nhắn trùng và không khôi phục
+        quyền truy cập Chat đã bị thu hồi do Unmatch hoặc Block.
       operationId: sendMessage
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
@@ -1405,8 +1414,8 @@ paths:
                 $ref: '#/components/schemas/Message'
           headers:
             Idempotent-Replayed:
-              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key; true 
-                nghĩa là response cũ được trả lại, không thực thi thêm.
+              description: Chỉ có khi replay đúng request đã hoàn tất bằng cùng Idempotency-Key;
+                không thực thi lại thao tác và không vượt qua quyền truy cập hiện tại.
               schema:
                 type: boolean
               example: true
@@ -1429,7 +1438,8 @@ paths:
       tags:
         - Safety
       summary: Báo cáo người dùng trong Chat
-      description: UC-12. Ghi nhận Report đối phương trong Chat; không tự Block, Unmatch và không tự
+      description: UC-12. Người gọi phải đăng nhập và có quyền mở kết nối liên quan.
+        Ghi nhận Report đối phương trong Chat; không tự Block, Unmatch và không tự
         cộng vào số Moment vi phạm. Thiếu lý do trả 422. Ghi nhận thất bại thì không báo thành công. Quy
         trình xét duyệt Report Chat ngoài việc tiếp nhận nằm ngoài phạm vi API này.
       operationId: reportUserInChat
