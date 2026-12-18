@@ -1,12 +1,21 @@
 import { requireUser } from "@/lib/auth";
 import { isUuid, notFound, route, validationError } from "@/lib/http";
-import { fingerprint, IDEMPOTENCY_HEADER, withIdempotency } from "@/lib/idempotency";
-import { react, type ReactionType } from "@/features/discovery/service";
+import {
+  fingerprint,
+  IDEMPOTENCY_HEADER,
+  withIdempotency,
+} from "@/lib/idempotency";
+import {
+  react,
+  validateReactionReplay,
+  type ReactionType,
+} from "@/features/discovery/service";
 
 type Context = { params: Promise<{ momentId: string }> };
 
 /**
- * POST /api/v1/moments/{momentId}/reactions  body: { "type": "like" | "pass" }
+ * POST /api/v1/moments/{momentId}/reactions
+ * body: { "type": "like" | "pass" }
  *
  * 201: a new reaction was recorded (a Like may create a Match).
  * 200: nothing changed (already liked, passed, reported or matched).
@@ -15,17 +24,24 @@ type Context = { params: Promise<{ momentId: string }> };
 export const POST = route(async (request, context: Context, requestId) => {
   const user = await requireUser(request);
   const { momentId } = await context.params;
+
   if (!isUuid(momentId)) throw notFound();
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    throw validationError([{ field: "body", issue: "phải là JSON" }]);
+    throw validationError([
+      { field: "body", issue: "phải là JSON" },
+    ]);
   }
+
   const type = (body as { type?: unknown } | null)?.type;
+
   if (type !== "like" && type !== "pass") {
-    throw validationError([{ field: "type", issue: "phải là 'like' hoặc 'pass'" }]);
+    throw validationError([
+      { field: "type", issue: "phải là 'like' hoặc 'pass'" },
+    ]);
   }
 
   return withIdempotency(
@@ -33,9 +49,20 @@ export const POST = route(async (request, context: Context, requestId) => {
       userId: user.userId,
       key: request.headers.get(IDEMPOTENCY_HEADER),
       required: false,
-      requestFingerprint: fingerprint({ route: "POST /moments/{id}/reactions", momentId, type }),
+      requestFingerprint: fingerprint({
+        route: "POST /moments/{id}/reactions",
+        momentId,
+        type,
+      }),
       requestId,
+      validateReplay: ({ body }) =>
+        validateReactionReplay(user.userId, body),
     },
-    () => react({ userId: user.userId, momentId, type: type as ReactionType }),
+    () =>
+      react({
+        userId: user.userId,
+        momentId,
+        type: type as ReactionType,
+      }),
   );
 });

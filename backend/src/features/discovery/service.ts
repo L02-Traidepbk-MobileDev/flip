@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import { accountRestricted } from "@/lib/auth";
-import { withTransaction } from "@/lib/database";
-import { ApiError, notFound } from "@/lib/http";
+import { getDatabasePool, withTransaction } from "@/lib/database";
+import { ApiError, isUuid, notFound } from "@/lib/http";
 import { findActiveCheckin } from "@/features/check-in/service";
 import type { CheckinRow, MomentRow } from "@/features/check-in/serializers";
 
@@ -48,11 +48,31 @@ const BLOCKED = (me: string, other: string) => `EXISTS (
    WHERE (b.blocker_id = ${me} AND b.blocked_id = ${other})
       OR (b.blocker_id = ${other} AND b.blocked_id = ${me}))`;
 
-/** SQL: true when a Match was ever made on this exact pair of check-ins. */
-const MATCHED_ON_CHECKIN_PAIR = (a: string, b: string) => `EXISTS (
+/** C4: both participants need new check-ins after Unmatch. */
+const MATCHED_ON_CHECKIN_PAIR = (
+  a: string,
+  b: string,
+  me: string,
+  other: string,
+) => `EXISTS (
   SELECT 1 FROM matches mt
-   WHERE (mt.user_1_check_in_id = ${a} AND mt.user_2_check_in_id = ${b})
-      OR (mt.user_1_check_in_id = ${b} AND mt.user_2_check_in_id = ${a}))`;
+  WHERE mt.user_1_id = LEAST(${me}, ${other})
+    AND mt.user_2_id = GREATEST(${me}, ${other})
+    AND (
+      (
+        ${a} IN (mt.user_1_check_in_id, mt.user_2_check_in_id)
+        AND
+        ${b} IN (mt.user_1_check_in_id, mt.user_2_check_in_id)
+      )
+      OR (
+        mt.end_reason = 'UNMATCH'
+        AND (
+          ${a} IN (mt.user_1_check_in_id, mt.user_2_check_in_id)
+          OR
+          ${b} IN (mt.user_1_check_in_id, mt.user_2_check_in_id)
+        )
+      )
+    ))`;
 
 // ---------------------------------------------------------------------------
 // GET /discovery/deck (UC-07)
@@ -95,7 +115,7 @@ export async function getDeck(params: {
                           WHERE i.actor_user_id = $1 AND i.target_moment_id = m.moment_id)
          AND NOT EXISTS (SELECT 1 FROM moment_reports r
                           WHERE r.reporter_id = $1 AND r.moment_id = m.moment_id)
-         AND NOT ${MATCHED_ON_CHECKIN_PAIR("$3::uuid", "c.check_in_id")}
+         AND NOT ${MATCHED_ON_CHECKIN_PAIR("$3::uuid", "c.check_in_id", "$1::uuid", "m.user_id")}
          ${after}
        ORDER BY m.published_at DESC, m.moment_id DESC
        LIMIT $${values.length}`,
@@ -200,11 +220,50 @@ function result(
   };
 }
 
+/**
+ * Re-check access to a Match contained in a stored Reaction response.
+ * Rules C3, C4 and C5: replay must not restore revoked access.
+ */
+export async function validateReactionReplay(
+  userId: string,
+  body: unknown,
+): Promise<void> {
+  const reaction = body as {
+    matched?: unknown;
+    match?: { id?: unknown } | null;
+  } | null;
+
+  // Responses without Match data do not expose a partner profile.
+  if (reaction?.match == null && reaction?.matched !== true) {
+    return;
+  }
+
+  const matchId = reaction?.match?.id;
+
+  if (typeof matchId !== "string" || !isUuid(matchId)) {
+    throw momentUnavailable();
+  }
+
+  const { rows } = await getDatabasePool().query(
+    `SELECT 1
+     FROM matches mt
+     WHERE mt.match_id = $1
+       AND mt.ended_at IS NULL
+       AND (mt.user_1_id = $2 OR mt.user_2_id = $2)
+       AND NOT ${BLOCKED("mt.user_1_id", "mt.user_2_id")}`,
+    [matchId, userId],
+  );
+
+  if (rows.length === 0) {
+    throw momentUnavailable();
+  }
+}
+
 export async function react(params: { userId: string; momentId: string; type: ReactionType }) {
   const { userId: me, momentId, type } = params;
 
   return withTransaction(async (client): Promise<ReactionResult> => {
-    const { rows: targets } = await client.query<{
+    const findTarget = () => client.query<{
       author_id: string;
       check_in_id: string;
       location_id: string;
@@ -213,14 +272,15 @@ export async function react(params: { userId: string; momentId: string; type: Re
       check_in_status: string;
     }>(
       `SELECT m.user_id AS author_id, m.check_in_id, c.location_id, m.status AS moment_status,
-              (m.expires_at > NOW()) AS live, c.status AS check_in_status
+              (m.expires_at > statement_timestamp()) AS live, c.status AS check_in_status
        FROM moments m JOIN check_ins c ON c.check_in_id = m.check_in_id
        WHERE m.moment_id = $1`,
       [momentId],
     );
-    const target = targets[0];
-    if (!target || target.author_id === me) throw notFound();
-    const author = target.author_id;
+    const { rows: targets } = await findTarget();
+    const initialTarget = targets[0];
+    if (!initialTarget || initialTarget.author_id === me) throw notFound();
+    const author = initialTarget.author_id;
 
     // Lock both accounts in a fixed order, so two people liking each other at
     // the same time still create exactly one Match (UC-09) without deadlocks.
@@ -232,6 +292,13 @@ export async function react(params: { userId: string; momentId: string; type: Re
     const authorRow = people.find((p) => p.user_id === author);
     if (!meRow) throw new ApiError(401, "UNAUTHENTICATED", "Cần đăng nhập để tiếp tục.");
     if (meRow.restricted_at) throw accountRestricted();
+
+    // C3: Block must be checked before returning any previous reaction.
+    const blocked = await client.query(
+      `SELECT ${BLOCKED("$1::uuid", "$2::uuid")} AS blocked`,
+      [me, author],
+    );
+    if (blocked.rows[0].blocked) throw momentUnavailable();
 
     // Repeated calls keep the existing state (200, actionApplied: false).
     const reported = await client.query(
@@ -252,6 +319,10 @@ export async function react(params: { userId: string; momentId: string; type: Re
     }
 
     // New reaction: re-check access before acting (B2, UC-09 step 1).
+    const { rows: currentTargets } = await findTarget();
+    const target = currentTargets[0];
+    if (!target || target.author_id !== author) throw momentUnavailable();
+
     const mine = await requireDiscoveryCheckin(client, me);
     const momentLive =
       target.moment_status === "ACTIVE" && target.live && target.check_in_status === "ACTIVE";
@@ -259,12 +330,11 @@ export async function react(params: { userId: string; momentId: string; type: Re
     if (target.location_id !== mine.location_id) {
       throw checkinRequired("Bạn cần có check-in hợp lệ tại địa điểm này.");
     }
-    const blocked = await client.query(`SELECT ${BLOCKED("$1::uuid", "$2::uuid")} AS blocked`, [me, author]);
-    const closedPair = await client.query(`SELECT ${MATCHED_ON_CHECKIN_PAIR("$1::uuid", "$2::uuid")} AS closed`, [
-      mine.check_in_id,
-      target.check_in_id,
-    ]);
-    if (blocked.rows[0].blocked || closedPair.rows[0].closed) throw momentUnavailable();
+    const closedPair = await client.query(
+      `SELECT ${MATCHED_ON_CHECKIN_PAIR("$1::uuid", "$2::uuid", "$3::uuid", "$4::uuid")} AS closed`,
+      [mine.check_in_id, target.check_in_id, me, author],
+    );
+    if (closedPair.rows[0].closed) throw momentUnavailable();
 
     await client.query(
       `INSERT INTO moment_interactions (actor_user_id, target_moment_id, action_type)

@@ -22,6 +22,8 @@ type Options = {
   /** Hash of method + path + payload. Same key with a different payload is rejected. */
   requestFingerprint: string;
   requestId: string;
+  /** Re-check access before returning a stored response. */
+  validateReplay?: (result: StoredResult) => Promise<void>;
 };
 
 /**
@@ -82,8 +84,15 @@ export async function withIdempotency(
       throw new ApiError(409, "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key đã được dùng cho payload khác.");
     }
     if (existing.response_status !== null) {
-      return Response.json(existing.response_body, {
+      const storedResult: StoredResult = {
         status: existing.response_status,
+        body: existing.response_body,
+      };
+
+      await options.validateReplay?.(storedResult);
+
+      return Response.json(storedResult.body, {
+        status: storedResult.status,
         headers: { "Idempotent-Replayed": "true" },
       });
     }
