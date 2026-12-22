@@ -40,7 +40,8 @@ export function PhoneLoginScreen({ navigation }: ScreenProps<'PhoneLogin'>) {
         setRequestError(err.message);
       } else {
         setRequestError('Không kết nối được máy chủ để gửi OTP.');
-        setOfflineAllowed(true);
+        // Preview without a backend, development builds only.
+        setOfflineAllowed(__DEV__);
       }
     } finally {
       setBusy(false);

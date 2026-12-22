@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ProtectedImage } from '../../components/ProtectedImage';
 import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
-import { ApiError, updateMeApi } from '../../services/api';
+import { ApiError, type LocalPhoto, updateMeApi } from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
 import { profileStyles } from './ProfileScreens.styles';
@@ -18,19 +18,28 @@ const MAX_INTERESTS = 5;
 export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
   const { session, setSession } = useSession();
   const currentUser = session?.user;
+  // Sample values only for the preview without a signed-in account; a real
+  // profile starts from what is saved, so saving never stores sample text.
+  const preview = !currentUser;
 
   const [avatarUri, setAvatarUri] = useState<string | null>(currentUser?.avatarUrl ?? null);
+  /** Set when a new photo was picked; uploaded on save. */
+  const [pickedAvatar, setPickedAvatar] = useState<LocalPhoto | null>(null);
   const [displayName, setDisplayName] = useState(
     currentUser?.displayName ?? session?.account ?? 'I luv BK',
   );
   const [bio, setBio] = useState(
-    currentUser?.bio ?? 'Thích cà phê chậm, nhạc lofi và đi bộ chiều mưa. Tìm người cùng vibe check-in.',
+    preview
+      ? 'Thích cà phê chậm, nhạc lofi và đi bộ chiều mưa. Tìm người cùng vibe check-in.'
+      : (currentUser.bio ?? ''),
   );
   const [interests, setInterests] = useState<string[]>(
-    currentUser?.interests?.length ? currentUser.interests : ['Cà phê', 'Nhạc live', 'Du lịch'],
+    preview ? ['Cà phê', 'Nhạc live', 'Du lịch'] : currentUser.interests,
   );
   const [lookingFor, setLookingFor] = useState(
-    currentUser?.lookingFor ?? 'Người gần đây, nói chuyện thật, hẹn cà phê lần đầu',
+    preview
+      ? 'Người gần đây, nói chuyện thật, hẹn cà phê lần đầu'
+      : (currentUser.lookingFor ?? ''),
   );
   const [addingTag, setAddingTag] = useState(false);
   const [customTag, setCustomTag] = useState('');
@@ -45,8 +54,10 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
       aspect: [1, 1],
       quality: 0.75,
     });
-    if (!result.canceled && result.assets[0]?.uri) {
-      setAvatarUri(result.assets[0].uri);
+    const asset = result.canceled ? null : result.assets[0];
+    if (asset?.uri) {
+      setAvatarUri(asset.uri);
+      setPickedAvatar({ uri: asset.uri, mimeType: asset.mimeType, fileName: asset.fileName });
     }
   }
 
@@ -94,20 +105,17 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
     setErrorText('');
     try {
       if (session?.token) {
-        const updated = await updateMeApi(session.token, {
-          displayName: trimmedName,
-          bio: bio.trim() || null,
-          interests,
-          lookingFor: lookingFor.trim() || null,
-        });
-        setSession({
-          ...session,
-          account: updated.displayName,
-          user: {
-            ...updated,
-            avatarUrl: avatarUri ?? updated.avatarUrl,
+        const updated = await updateMeApi(
+          session.token,
+          {
+            displayName: trimmedName,
+            bio: bio.trim() || null,
+            interests,
+            lookingFor: lookingFor.trim() || null,
           },
-        });
+          pickedAvatar ?? undefined,
+        );
+        setSession({ ...session, account: updated.displayName, user: updated });
       } else {
         setSession({
           token: session?.token ?? '',
@@ -130,6 +138,9 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorText(err.message);
+      } else if (session?.token) {
+        // Signed in but the server is unreachable: nothing was saved.
+        setErrorText(err instanceof Error ? err.message : 'Không lưu được hồ sơ. Vui lòng thử lại.');
       } else {
         setSession({
           token: session?.token ?? '',
@@ -156,7 +167,7 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={profileStyles.editShell}>
-      <View style={profileStyles.editWrap}>
+      <KeyboardAvoidingView behavior="padding" style={profileStyles.editWrap}>
         <View style={profileStyles.editHeader}>
           <Pressable
             accessibilityLabel="Quay lại"
@@ -318,7 +329,7 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
             </Pressable>
           </View>
         </ScrollView>
-      </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

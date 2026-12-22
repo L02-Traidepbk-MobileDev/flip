@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from 'react';
 import {
-  Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,9 +9,14 @@ import { colors, radius, spacing, typography } from '../theme/tokens';
 export function Screen({ children, full = false }: PropsWithChildren<{ full?: boolean }>) {
   return (
     <SafeAreaView edges={full ? ['top', 'bottom', 'left', 'right'] : ['bottom', 'left', 'right']} style={styles.screen}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-        {children}
-      </ScrollView>
+      {/* Shrinks the screen above the keyboard so the focused input and the
+          bottom buttons stay visible. "padding" on both platforms: Expo apps
+          are edge-to-edge, so Android no longer resizes the window itself. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.keyboard}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+          {children}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -51,6 +56,7 @@ export function Field(props: TextInputProps) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
+  keyboard: { flex: 1 },
   content: { flexGrow: 1, width: '100%', maxWidth: 520, alignSelf: 'center', padding: spacing.lg, gap: spacing.md },
   title: { ...typography.title, color: colors.text },
   copy: { ...typography.body, color: colors.muted },

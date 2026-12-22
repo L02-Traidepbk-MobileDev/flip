@@ -2,6 +2,65 @@ import { StyleSheet } from 'react-native';
 import { colors, fonts, radius, spacing, typography } from '../../theme/tokens';
 
 export const otpStyles = StyleSheet.create({
+  dialogBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(22, 14, 24, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
+  dialogCard: {
+    width: '100%',
+    maxWidth: 360,
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    paddingTop: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.md,
+    gap: spacing.sm,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 8,
+  },
+  dialogIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xs,
+  },
+  dialogTitle: {
+    fontFamily: fonts.semibold,
+    fontSize: 18,
+    lineHeight: 24,
+    color: colors.text,
+    textAlign: 'center',
+  },
+  dialogBody: {
+    ...typography.body,
+    color: colors.text,
+    textAlign: 'center',
+  },
+  dialogName: {
+    fontFamily: fonts.semibold,
+    color: colors.primary,
+  },
+  dialogHint: {
+    ...typography.body,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.muted,
+    textAlign: 'center',
+  },
+  dialogActions: {
+    alignSelf: 'stretch',
+    marginTop: spacing.sm,
+  },
   form: {
     width: '100%',
     flex: 1,

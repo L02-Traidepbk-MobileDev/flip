@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavigationContainer } from '@react-navigation/native';
+import { createNavigationContainerRef, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { WelcomeStartScreen } from '../screens/auth/WelcomeStartScreen';
@@ -8,6 +8,7 @@ import { LoginScreen } from '../screens/auth/LoginScreen';
 import { PhoneSignUpScreen } from '../screens/auth/PhoneSignUpScreen';
 import { OtpVerificationScreen } from '../screens/auth/OtpVerificationScreen';
 import { PhoneLoginScreen } from '../screens/auth/PhoneLoginScreen';
+import { ChooseNicknameScreen } from '../screens/auth/ChooseNicknameScreen';
 import { CheckInIntroScreen } from '../screens/auth/CheckInIntroScreen';
 import { HowItWorksScreen } from '../screens/auth/HowItWorksScreen';
 import { CheckInHomeScreen } from '../screens/check-in/CheckInHomeScreen';
@@ -26,6 +27,7 @@ import { MyMomentsScreen } from '../screens/profile/MyMomentsScreen';
 import { EditProfileScreen } from '../screens/profile/EditProfileScreen';
 import { PrivacySafetyScreen } from '../screens/profile/PrivacySafetyScreen';
 import {
+  ApiError,
   refreshSessionApi,
   registerAuthRefreshHandler,
   type Session,
@@ -37,26 +39,34 @@ import type { RootStackParamList } from './types';
 export type { RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 export default function AppNavigator() {
     const [session, setSessionState] = useState<Session | null>(null);
     const [activeCheckin, setActiveCheckin] = useState<ActiveCheckinState | null>(null);
     const refreshTokenRef = useRef<string | undefined>(undefined);
-    refreshTokenRef.current = session?.refreshToken;
 
     function setSession(next: Session | null) {
+        refreshTokenRef.current = next?.refreshToken;
         setSessionState(next);
         if (!next) {
             setActiveCheckin(null);
         }
     }
 
+    // One refresh at a time: requests that get 401 together share it. A second
+    // refresh with the same token would look like a reused (stolen) token to the
+    // backend, which then ends the session.
+    const refreshInFlightRef = useRef<Promise<string | null> | null>(null);
+
     useEffect(() => {
-        registerAuthRefreshHandler(async () => {
+        async function refresh(): Promise<string | null> {
             const currentRefresh = refreshTokenRef.current;
             if (!currentRefresh) return null;
             try {
                 const next = await refreshSessionApi(currentRefresh);
+                // Set now, not on the next render, so a 401 right after uses the new token.
+                refreshTokenRef.current = next.refreshToken;
                 setSessionState((prev) =>
                     prev
                         ? {
@@ -67,9 +77,26 @@ export default function AppNavigator() {
                         : null,
                 );
                 return next.accessToken;
-            } catch {
+            } catch (error) {
+                // The backend rejected the session (expired or revoked): back to login.
+                // A network error keeps the session so the user can try again.
+                if (error instanceof ApiError && error.status === 401) {
+                    refreshTokenRef.current = undefined;
+                    setSessionState(null);
+                    setActiveCheckin(null);
+                    if (navigationRef.isReady()) {
+                        navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+                    }
+                }
                 return null;
             }
+        }
+
+        registerAuthRefreshHandler(() => {
+            refreshInFlightRef.current ??= refresh().finally(() => {
+                refreshInFlightRef.current = null;
+            });
+            return refreshInFlightRef.current;
         });
         return () => registerAuthRefreshHandler(null);
     }, []);
@@ -77,7 +104,7 @@ export default function AppNavigator() {
     return (
         <SafeAreaProvider>
             <SessionContext.Provider value={{ session, setSession, activeCheckin, setActiveCheckin }}>
-                <NavigationContainer>
+                <NavigationContainer ref={navigationRef}>
                 <Stack.Navigator screenOptions={{
                     headerStyle: { backgroundColor: colors.surface },
                     headerTintColor: colors.text,
@@ -90,6 +117,7 @@ export default function AppNavigator() {
                     <Stack.Screen name="PhoneSignUp" component={PhoneSignUpScreen} options={{ headerShown: false }} />
                     <Stack.Screen name="OtpVerification" component={OtpVerificationScreen} options={{ headerShown: false }} />
                     <Stack.Screen name="PhoneLogin" component={PhoneLoginScreen} options={{ headerShown: false }} />
+                    <Stack.Screen name="ChooseNickname" component={ChooseNicknameScreen} options={{ headerShown: false }} />
                     <Stack.Screen name="CheckInIntro" component={CheckInIntroScreen} options={{ headerShown: false }} />
                     <Stack.Screen name="HowItWorks" component={HowItWorksScreen} options={{ headerShown: false }} />
                     <Stack.Screen name="CheckInHome" component={CheckInHomeScreen} options={{ headerShown: false }} />

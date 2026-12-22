@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Button, Screen } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
@@ -8,17 +8,33 @@ import { authStyles } from './AuthShared.styles';
 import { phoneStyles } from './PhoneAuth.styles';
 import { AuthInputField, validateNickname, validatePhoneNumber } from './PhoneField';
 
-export function PhoneSignUpScreen({ navigation }: ScreenProps<'PhoneSignUp'>) {
-  const [phone, setPhone] = useState('');
+function secondsUntil(iso?: string): number {
+  if (!iso) return 0;
+  const diff = Math.ceil((Date.parse(iso) - Date.now()) / 1000);
+  return diff > 0 ? diff : 0;
+}
+
+export function PhoneSignUpScreen({ navigation, route }: ScreenProps<'PhoneSignUp'>) {
+  // Coming from a login with a phone that has no account yet: an OTP was just
+  // sent to it, and a new one is refused until the resend wait is over.
+  const [waitSeconds, setWaitSeconds] = useState(() => secondsUntil(route.params?.resendAvailableAt));
+  // Prefilled when coming from a login with a phone that has no account yet.
+  const [phone, setPhone] = useState(route.params?.phone ?? '');
   const [nickname, setNickname] = useState('');
   const [phoneError, setPhoneError] = useState('');
   const [nicknameError, setNicknameError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [requestError, setRequestError] = useState('');
+  const [requestError, setRequestError] = useState(route.params?.notice ?? '');
   const [offlineAllowed, setOfflineAllowed] = useState(false);
 
+  useEffect(() => {
+    if (waitSeconds <= 0) return;
+    const timer = setTimeout(() => setWaitSeconds((prev) => Math.max(prev - 1, 0)), 1000);
+    return () => clearTimeout(timer);
+  }, [waitSeconds]);
+
   async function handleContinue() {
-    if (busy) return;
+    if (busy || waitSeconds > 0) return;
     const nextPhoneError = validatePhoneNumber(phone);
     const nextNicknameError = validateNickname(nickname);
     setPhoneError(nextPhoneError);
@@ -46,7 +62,8 @@ export function PhoneSignUpScreen({ navigation }: ScreenProps<'PhoneSignUp'>) {
         setRequestError(err.message);
       } else {
         setRequestError('Không kết nối được máy chủ để gửi OTP.');
-        setOfflineAllowed(true);
+        // Preview without a backend, development builds only.
+        setOfflineAllowed(__DEV__);
       }
     } finally {
       setBusy(false);
@@ -119,7 +136,11 @@ export function PhoneSignUpScreen({ navigation }: ScreenProps<'PhoneSignUp'>) {
         </View>
 
         <View style={phoneStyles.actions}>
-          <Button disabled={busy} label={busy ? 'Đang gửi mã...' : 'Tiếp tục'} onPress={() => void handleContinue()} />
+          <Button
+            disabled={busy || waitSeconds > 0}
+            label={busy ? 'Đang gửi mã...' : waitSeconds > 0 ? `Tiếp tục (${waitSeconds}s)` : 'Tiếp tục'}
+            onPress={() => void handleContinue()}
+          />
         </View>
       </View>
     </Screen>

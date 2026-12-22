@@ -81,6 +81,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   const remainingTimeParam = route.params?.remainingTime ?? '1g 12p';
   const fromLikedNotification = route.params?.fromLikedNotification ?? false;
   const paramUnavailable = route.params?.unavailable ?? false;
+  const focusMoment = route.params?.focusMoment;
 
   const [cards, setCards] = useState<DeckItem[]>(DEMO_MOMENTS);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -129,7 +130,11 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
         setActiveVenueLabel(checkinRes.checkin.venue.name);
       }
 
-      const mapped: DeckItem[] = deckRes.data.map((item, idx) => ({
+      // A Moment opened from a "like" notification goes first, without duplicates.
+      const deck = focusMoment
+        ? [focusMoment, ...deckRes.data.filter((item) => item.id !== focusMoment.id)]
+        : deckRes.data;
+      const mapped: DeckItem[] = deck.map((item, idx) => ({
         id: item.id,
         authorName: 'Ẩn danh',
         caption: item.caption || 'Đang ở đây ngay lúc này ✨',
@@ -170,7 +175,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
     } finally {
       setLoading(false);
     }
-  }, [paramUnavailable, session?.token]);
+  }, [focusMoment, paramUnavailable, session?.token]);
 
   useFocusEffect(
     useCallback(() => {

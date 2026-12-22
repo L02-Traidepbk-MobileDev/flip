@@ -55,15 +55,21 @@ export function SocialAuthMethods({
   onSelectProvider,
   onPressPhone,
   notice,
+  busyProvider = null,
 }: {
   onSelectProvider: (provider: 'Google' | 'Facebook') => void;
   onPressPhone: () => void;
   notice: string;
+  /** The provider whose sign-in is running; both buttons are disabled meanwhile. */
+  busyProvider?: 'Google' | 'Facebook' | null;
 }) {
+  const busy = busyProvider !== null;
   return (
     <View style={authStyles.methods}>
       <Pressable
         accessibilityRole="button"
+        accessibilityState={{ busy: busyProvider === 'Google', disabled: busy }}
+        disabled={busy}
         onPress={() => onSelectProvider('Google')}
         style={({ pressed }) => [
           authStyles.socialButton,
@@ -74,11 +80,15 @@ export function SocialAuthMethods({
         <View style={authStyles.iconSlot}>
           <Image resizeMode="contain" source={googleIcon} style={authStyles.socialIcon} />
         </View>
-        <Text style={authStyles.darkButtonText}>Tiếp tục với Google</Text>
+        <Text style={authStyles.darkButtonText}>
+          {busyProvider === 'Google' ? 'Đang đăng nhập...' : 'Tiếp tục với Google'}
+        </Text>
       </Pressable>
 
       <Pressable
         accessibilityRole="button"
+        accessibilityState={{ busy: busyProvider === 'Facebook', disabled: busy }}
+        disabled={busy}
         onPress={() => onSelectProvider('Facebook')}
         style={({ pressed }) => [
           authStyles.socialButton,
@@ -89,7 +99,9 @@ export function SocialAuthMethods({
         <View style={authStyles.iconSlot}>
           <Image resizeMode="contain" source={facebookIcon} style={authStyles.socialIcon} />
         </View>
-        <Text style={authStyles.lightButtonText}>Tiếp tục với Facebook</Text>
+        <Text style={authStyles.lightButtonText}>
+          {busyProvider === 'Facebook' ? 'Đang đăng nhập...' : 'Tiếp tục với Facebook'}
+        </Text>
       </Pressable>
 
       <View style={authStyles.dividerRow}>

@@ -1,10 +1,11 @@
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useState, type ComponentProps, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Pressable, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RootStackParamList } from '../../navigation/types';
+import { getUnreadNotificationCountApi } from '../../services/api';
 import { type ActiveCheckinVenue, useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
 import { checkInSharedStyles } from './CheckInShared.styles';
@@ -190,9 +191,10 @@ export function CheckInScaffold({
   children: ReactNode;
 }) {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { activeCheckin } = useSession();
+  const { activeCheckin, session } = useSession();
   const insets = useSafeAreaInsets();
   const [tabNotice, setTabNotice] = useState('');
+  const unreadCount = useUnreadNotificationCount(session?.token);
 
   function handleTabPress(tabKey: 'check-in' | 'discovery' | 'chat' | 'notifications', label: string) {
     if (tabKey === activeTab) {
@@ -275,11 +277,20 @@ export function CheckInScaffold({
                   pressed && checkInSharedStyles.pressed,
                 ]}
               >
-                <Ionicons
-                  color={active ? colors.primary : colors.muted}
-                  name={tab.icon}
-                  size={20}
-                />
+                <View>
+                  <Ionicons
+                    color={active ? colors.primary : colors.muted}
+                    name={tab.icon}
+                    size={20}
+                  />
+                  {tab.key === 'notifications' && unreadCount > 0 && (
+                    <View style={checkInSharedStyles.tabBadge}>
+                      <Text style={checkInSharedStyles.tabBadgeText}>
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </Text>
+                    </View>
+                  )}
+                </View>
                 <Text
                   numberOfLines={1}
                   style={[checkInSharedStyles.tabLabel, active && checkInSharedStyles.tabLabelActive]}
@@ -293,4 +304,48 @@ export function CheckInScaffold({
       </View>
     </SafeAreaView>
   );
+}
+
+const UNREAD_POLL_MS = 30_000;
+
+const unreadListeners = new Set<() => void>();
+
+/** Call after notifications were read, so the tab badge reloads now instead of on the next poll. */
+export function refreshUnreadBadge() {
+  unreadListeners.forEach((listener) => listener());
+}
+
+/**
+ * Unread notifications for the tab badge: loaded when the screen gets focus,
+ * then every 30 s while it stays in front. A failed load keeps the last count.
+ */
+function useUnreadNotificationCount(token: string | undefined): number {
+  const [count, setCount] = useState(0);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!token) {
+        setCount(0);
+        return undefined;
+      }
+      let cancelled = false;
+      const load = () => {
+        getUnreadNotificationCountApi(token)
+          .then((next) => {
+            if (!cancelled) setCount(next);
+          })
+          .catch(() => undefined);
+      };
+      load();
+      const timer = setInterval(load, UNREAD_POLL_MS);
+      unreadListeners.add(load);
+      return () => {
+        cancelled = true;
+        clearInterval(timer);
+        unreadListeners.delete(load);
+      };
+    }, [token]),
+  );
+
+  return count;
 }
