@@ -1,5 +1,6 @@
 import { getDatabasePool } from "@/lib/database";
 import { notFound } from "@/lib/http";
+import { avatarUrl } from "@/features/check-in/serializers";
 
 export type MatchCursor = {
   t: string;
@@ -86,14 +87,14 @@ const MATCH_COLUMNS = `
   ) AS activity_cursor
 `;
 
-export function serializeMatch(row: MatchRow) {
+export function serializeMatch(row: MatchRow, origin: string) {
   return {
     id: row.match_id,
     createdAt: row.matched_at.toISOString(),
     partner: {
       userId: row.partner_id,
       displayName: row.display_name,
-      avatarUrl: row.avatar_url,
+      avatarUrl: avatarUrl(origin, row.avatar_url),
       bio: row.bio,
       interests: row.interests,
     },
@@ -150,6 +151,7 @@ export async function listMatches(params: {
 export async function getMatch(
   userId: string,
   matchId: string,
+  origin: string,
 ) {
   const { rows } = await getDatabasePool().query<MatchRow>(
     `${VISIBLE_MATCHES}
@@ -163,5 +165,5 @@ export async function getMatch(
     throw notFound();
   }
 
-  return serializeMatch(rows[0]);
+  return serializeMatch(rows[0], origin);
 }

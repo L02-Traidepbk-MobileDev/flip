@@ -3,6 +3,7 @@ import { accountRestricted } from "@/lib/auth";
 import { getDatabasePool, withTransaction } from "@/lib/database";
 import { ApiError, isUuid, notFound } from "@/lib/http";
 import { findActiveCheckin } from "@/features/check-in/service";
+import { avatarUrl } from "@/features/check-in/serializers";
 import type { CheckinRow, MomentRow } from "@/features/check-in/serializers";
 
 /*
@@ -43,13 +44,13 @@ async function requireDiscoveryCheckin(client: PoolClient, userId: string): Prom
 }
 
 /** SQL: true when a Block exists between $me and the given user column. */
-const BLOCKED = (me: string, other: string) => `EXISTS (
+export const BLOCKED = (me: string, other: string) => `EXISTS (
   SELECT 1 FROM user_blocks b
    WHERE (b.blocker_id = ${me} AND b.blocked_id = ${other})
       OR (b.blocker_id = ${other} AND b.blocked_id = ${me}))`;
 
 /** C4: both participants need new check-ins after Unmatch. */
-const MATCHED_ON_CHECKIN_PAIR = (
+export const MATCHED_ON_CHECKIN_PAIR = (
   a: string,
   b: string,
   me: string,
@@ -259,7 +260,19 @@ export async function validateReactionReplay(
   }
 }
 
-export async function react(params: { userId: string; momentId: string; type: ReactionType }) {
+export async function react(params: {
+  userId: string;
+  momentId: string;
+  type: ReactionType;
+  origin: string;
+}): Promise<ReactionResult> {
+  const outcome = await reactInTransaction(params);
+  const partner = outcome.body.match?.partner;
+  if (partner) partner.avatarUrl = avatarUrl(params.origin, partner.avatarUrl);
+  return outcome;
+}
+
+function reactInTransaction(params: { userId: string; momentId: string; type: ReactionType }) {
   const { userId: me, momentId, type } = params;
 
   return withTransaction(async (client): Promise<ReactionResult> => {

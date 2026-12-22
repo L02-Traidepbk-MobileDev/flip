@@ -1,4 +1,4 @@
-import { readJsonObject, route, validationError } from "@/lib/http";
+import { publicOrigin, readJsonObject, route, validationError } from "@/lib/http";
 import { parseDisplayName, parsePhone, verifyOtp } from "@/features/auth/service";
 
 /**
@@ -19,6 +19,12 @@ export const POST = route(async (request) => {
   }
   const displayName = parseDisplayName(body.displayName);
 
-  const result = await verifyOtp({ phone, code: body.code, deviceId, displayName });
+  const result = await verifyOtp({
+    phone,
+    code: body.code,
+    deviceId,
+    displayName,
+    origin: publicOrigin(request),
+  });
   return Response.json(result, { status: result.isNewAccount ? 201 : 200 });
 });
