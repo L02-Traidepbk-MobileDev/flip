@@ -251,7 +251,10 @@ export type SocialIdentity = {
   provider: SocialProvider;
   /** Stable account ID at the provider. */
   subject: string;
-  /** Present only when the provider has verified it. */
+  /**
+   * Present only when the provider has verified it (Google). Always null for
+   * Facebook, which does not say whether the email is verified.
+   */
   email: string | null;
   name: string | null;
 };
@@ -267,7 +270,8 @@ function nicknameFrom(name: string | null): string {
  * Logs in with a verified Google or Facebook identity (UC-01, UC-15).
  * - A provider account already linked opens its Flip account (200).
  * - Otherwise a Flip account with the same verified email gets the provider
- *   account linked, so no duplicate is created.
+ *   account linked, so no duplicate is created. Google only: a Facebook
+ *   identity carries no email, so it never links to an existing account.
  * - Otherwise a new account is created (201). The nickname is `displayName`
  *   when given, else the provider's profile name.
  */
