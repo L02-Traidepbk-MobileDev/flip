@@ -18,29 +18,15 @@ const MAX_INTERESTS = 5;
 export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
   const { session, setSession } = useSession();
   const currentUser = session?.user;
-  // Sample values only for the preview without a signed-in account; a real
-  // profile starts from what is saved, so saving never stores sample text.
-  const preview = !currentUser;
-
   const [avatarUri, setAvatarUri] = useState<string | null>(currentUser?.avatarUrl ?? null);
   /** Set when a new photo was picked; uploaded on save. */
   const [pickedAvatar, setPickedAvatar] = useState<LocalPhoto | null>(null);
   const [displayName, setDisplayName] = useState(
-    currentUser?.displayName ?? session?.account ?? 'I luv BK',
+    currentUser?.displayName ?? session?.account ?? '',
   );
-  const [bio, setBio] = useState(
-    preview
-      ? 'Thích cà phê chậm, nhạc lofi và đi bộ chiều mưa. Tìm người cùng vibe check-in.'
-      : (currentUser.bio ?? ''),
-  );
-  const [interests, setInterests] = useState<string[]>(
-    preview ? ['Cà phê', 'Nhạc live', 'Du lịch'] : currentUser.interests,
-  );
-  const [lookingFor, setLookingFor] = useState(
-    preview
-      ? 'Người gần đây, nói chuyện thật, hẹn cà phê lần đầu'
-      : (currentUser.lookingFor ?? ''),
-  );
+  const [bio, setBio] = useState(currentUser?.bio ?? '');
+  const [interests, setInterests] = useState<string[]>(currentUser?.interests ?? []);
+  const [lookingFor, setLookingFor] = useState(currentUser?.lookingFor ?? '');
   const [addingTag, setAddingTag] = useState(false);
   const [customTag, setCustomTag] = useState('');
   const [saving, setSaving] = useState(false);
@@ -49,15 +35,26 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
   const allInterestOptions = Array.from(new Set([...PRESET_INTERESTS, ...interests]));
 
   async function handlePickAvatar() {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.75,
-    });
-    const asset = result.canceled ? null : result.assets[0];
-    if (asset?.uri) {
-      setAvatarUri(asset.uri);
-      setPickedAvatar({ uri: asset.uri, mimeType: asset.mimeType, fileName: asset.fileName });
+    setErrorText('');
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setErrorText('Cần cấp quyền truy cập thư viện ảnh để đổi ảnh đại diện.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.75,
+      });
+      const asset = result.canceled ? null : result.assets[0];
+      if (asset?.uri) {
+        setAvatarUri(asset.uri);
+        setPickedAvatar({ uri: asset.uri, mimeType: asset.mimeType, fileName: asset.fileName });
+      }
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : 'Không mở được thư viện ảnh.');
     }
   }
 
@@ -186,7 +183,12 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
           showsVerticalScrollIndicator={false}
         >
           <View style={profileStyles.avatarPickerSection}>
-            <View style={profileStyles.avatarPickerRing}>
+            <Pressable
+              accessibilityLabel="Đổi ảnh đại diện"
+              accessibilityRole="button"
+              onPress={() => void handlePickAvatar()}
+              style={({ pressed }) => [profileStyles.avatarPickerRing, pressed && profileStyles.pressed]}
+            >
               <ProtectedImage
                 fallbackSource={FALLBACK_AVATAR}
                 resizeMode="cover"
@@ -194,7 +196,7 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
                 token={session?.token}
                 uri={avatarUri}
               />
-            </View>
+            </Pressable>
             <Pressable
               accessibilityRole="button"
               onPress={() => void handlePickAvatar()}

@@ -22,6 +22,9 @@ export function ProtectedImage({
   const [failed, setFailed] = useState(false);
 
   const resolvedUrl = uri ? resolveApiUrl(uri) : null;
+  const isLocalUri = Boolean(
+    resolvedUrl && /^(file:|content:|data:|blob:|ph:|assets-library:)/i.test(resolvedUrl),
+  );
 
   useEffect(() => {
     setFailed(false);
@@ -31,8 +34,8 @@ export function ProtectedImage({
       return;
     }
 
-    // External non-API or data/blob URLs can be rendered directly without custom headers.
-    if (/^(data:|blob:)/i.test(resolvedUrl) || !token) {
+    // Local/data/blob URLs or unauthenticated URLs can be rendered directly without custom headers.
+    if (isLocalUri || !token) {
       setWebBlobUrl(resolvedUrl);
       return;
     }
@@ -82,10 +85,14 @@ export function ProtectedImage({
     <Image
       {...rest}
       onError={() => setFailed(true)}
-      source={{
-        uri: resolvedUrl,
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      }}
+      source={
+        isLocalUri
+          ? { uri: resolvedUrl }
+          : {
+              uri: resolvedUrl,
+              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            }
+      }
     />
   );
 }

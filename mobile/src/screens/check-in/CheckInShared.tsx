@@ -14,48 +14,6 @@ import { DEFAULT_MAP_CENTER } from './mapHtml';
 
 export type CheckInVenue = ActiveCheckinVenue;
 
-export const DEMO_VENUES: CheckInVenue[] = [
-  {
-    id: 'h6-bk',
-    name: 'Tòa H6',
-    fullName: 'Tòa H6 · ĐH Bách khoa TP.HCM',
-    subtitle: '25 m · Có thể check-in',
-    category: 'campus',
-    latitude: 10.8804,
-    longitude: 106.8054,
-    venueLatitude: 10.8807,
-    venueLongitude: 106.8058,
-    distanceMeters: 25,
-    eligible: true,
-  },
-  {
-    id: 'lib-bk',
-    name: 'Thư viện Trung tâm',
-    fullName: 'Thư viện Trung tâm · ĐH Bách khoa TP.HCM',
-    subtitle: '85 m · Có thể check-in',
-    category: 'library',
-    latitude: 10.8804,
-    longitude: 106.8054,
-    venueLatitude: 10.8798,
-    venueLongitude: 106.8049,
-    distanceMeters: 85,
-    eligible: true,
-  },
-  {
-    id: 'cafe-bk',
-    name: 'Cafe Bistro Kingdom',
-    fullName: 'Cafe Bistro Kingdom · ĐH Bách khoa TP.HCM',
-    subtitle: '110 m · Có thể check-in',
-    category: 'cafe',
-    latitude: 10.8804,
-    longitude: 106.8054,
-    venueLatitude: 10.8801,
-    venueLongitude: 106.8063,
-    distanceMeters: 110,
-    eligible: true,
-  },
-];
-
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
 const TABS: { key: 'check-in' | 'discovery' | 'chat' | 'notifications'; label: string; icon: IoniconName }[] = [

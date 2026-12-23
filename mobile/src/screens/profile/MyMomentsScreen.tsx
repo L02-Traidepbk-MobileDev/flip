@@ -5,7 +5,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { ProtectedImage } from '../../components/ProtectedImage';
 import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
-import { deleteMomentApi, getCurrentMomentsApi, type MyMomentItem } from '../../services/api';
+import { ApiError, deleteMomentApi, getCurrentMomentsApi, type MyMomentItem } from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
 import { CheckInScaffold } from '../check-in/CheckInShared';
@@ -22,22 +22,6 @@ function formatRemaining(expiresAtIso: string): string {
   return hours > 0 ? `${hours}g ${minutes}p` : `${minutes}p`;
 }
 
-function buildFallbackMoments(venueName: string, venueId: string, count: number): MyMomentItem[] {
-  const safeCount = Math.max(count, 1);
-  return Array.from({ length: safeCount }, (_, idx) => {
-    const minutesLeft = idx === 0 ? 72 : 108;
-    return {
-      id: `demo-moment-${idx + 1}`,
-      photoUrl: '',
-      caption: idx === 0 ? 'Khoảnh khắc vừa check-in' : 'Cùng học nhóm ở đây nhé!',
-      venue: { id: venueId, name: venueName },
-      publishedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + minutesLeft * 60000).toISOString(),
-      status: 'active',
-    };
-  });
-}
-
 export function MyMomentsScreen({ route, navigation }: ScreenProps<'MyMoments'>) {
   const initialMomentId = route.params?.momentId ?? null;
   const { session, activeCheckin, setActiveCheckin } = useSession();
@@ -48,12 +32,8 @@ export function MyMomentsScreen({ route, navigation }: ScreenProps<'MyMoments'>)
   const [errorText, setErrorText] = useState('');
 
   const loadMoments = useCallback(async () => {
-    const venueName = activeCheckin?.venue.name ?? 'Tòa H6 · ĐH Bách khoa';
-    const venueId = activeCheckin?.venue.id ?? 'h6-bk';
-    const fallbackCount = activeCheckin?.momentCount ?? 0;
-
     if (!session?.token) {
-      setMoments(fallbackCount > 0 ? buildFallbackMoments(venueName, venueId, fallbackCount) : []);
+      setMoments([]);
       return;
     }
 
@@ -63,14 +43,19 @@ export function MyMomentsScreen({ route, navigation }: ScreenProps<'MyMoments'>)
       const res = await getCurrentMomentsApi(session.token);
       const activeList = res.data.filter((m) => m.status === 'active');
       setMoments(activeList);
-    } catch {
-      if (fallbackCount > 0) {
-        setMoments(buildFallbackMoments(venueName, venueId, fallbackCount));
-      }
+    } catch (err) {
+      setMoments([]);
+      setErrorText(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Không tải được danh sách Moment.',
+      );
     } finally {
       setLoading(false);
     }
-  }, [activeCheckin, session?.token]);
+  }, [session?.token]);
 
   useFocusEffect(
     useCallback(() => {

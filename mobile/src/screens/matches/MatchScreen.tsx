@@ -11,8 +11,8 @@ const rightPhoto = require('../../../assets/auth/step2.png');
 
 export function MatchScreen({ route, navigation }: ScreenProps<'Match'>) {
   const { session } = useSession();
-  const partnerName = route.params?.partnerName ?? 'Thảo';
-  const matchId = route.params?.matchId ?? 'match-thao';
+  const partnerName = route.params?.partnerName ?? 'Người dùng';
+  const matchId = route.params?.matchId ?? '';
   const partnerAvatarUrl = route.params?.partnerAvatarUrl;
 
   function handleStartChat() {

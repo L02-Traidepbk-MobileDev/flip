@@ -13,7 +13,6 @@ import { phoneStyles } from './PhoneAuth.styles';
 
 const OTP_LENGTH = 6;
 const DEFAULT_RESEND_SECONDS = 30;
-const FALLBACK_DEMO_OTP = '123456';
 
 function computeRemainingSeconds(resendAvailableAt?: string): number {
   if (!resendAvailableAt) return DEFAULT_RESEND_SECONDS;
@@ -130,11 +129,8 @@ export function OtpVerificationScreen({ route, navigation }: ScreenProps<'OtpVer
     } catch (err) {
       if (err instanceof ApiError) {
         setOtpError(err.message);
-      } else if (__DEV__) {
-        setSecondsLeft(DEFAULT_RESEND_SECONDS);
-        setResentNotice(`Chế độ xem trước: dùng mã ${FALLBACK_DEMO_OTP}.`);
       } else {
-        setOtpError('Không kết nối được máy chủ. Vui lòng thử lại.');
+        setOtpError(err instanceof Error ? err.message : 'Không kết nối được máy chủ. Vui lòng thử lại.');
       }
     } finally {
       setResending(false);
@@ -193,13 +189,8 @@ export function OtpVerificationScreen({ route, navigation }: ScreenProps<'OtpVer
         });
       } else if (err instanceof ApiError) {
         setOtpError(err.message);
-      } else if (!__DEV__) {
-        setOtpError('Không kết nối được máy chủ. Vui lòng thử lại.');
-      } else if (otp === FALLBACK_DEMO_OTP) {
-        // Preview without a backend, development builds only: no session is created.
-        navigation.navigate('CheckInIntro');
       } else {
-        setOtpError(`Không kết nối được máy chủ (chế độ xem trước dùng mã ${FALLBACK_DEMO_OTP}).`);
+        setOtpError(err instanceof Error ? err.message : 'Không kết nối được máy chủ. Vui lòng thử lại.');
       }
     } finally {
       setBusy(false);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { Pressable, Text, View } from 'react-native';
@@ -12,8 +12,6 @@ import { checkInSharedStyles } from './CheckInShared.styles';
 import { checkInScreenStyles } from './CheckInScreens.styles';
 import type { MapVenueMarker } from './InteractiveMap.types';
 import { DEFAULT_MAP_CENTER } from './mapHtml';
-
-const DEMO_OTHERS_COUNT = 2;
 
 const MOMENT_CARD_OFFSETS: { dLat: number; dLon: number; tilt: number }[] = [
   { dLat: 0, dLon: 0, tilt: 8 },
@@ -30,7 +28,7 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
 
   const initialOwnCount = activeCheckin?.venue.id === venue.id ? activeCheckin.momentCount : momentCount;
   const [ownCount, setOwnCount] = useState<number>(initialOwnCount);
-  const [othersCount, setOthersCount] = useState<number>(session?.token ? 0 : DEMO_OTHERS_COUNT);
+  const [othersCount, setOthersCount] = useState<number>(0);
 
   useEffect(() => {
     setActiveCheckin({
@@ -41,10 +39,17 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [venue.id]);
 
+  const activeCheckinRef = useRef(activeCheckin);
+  activeCheckinRef.current = activeCheckin;
+  const venueRef = useRef(venue);
+  venueRef.current = venue;
+
   const loadCheckedInMoments = useCallback(async () => {
+    const currentVenue = venueRef.current;
     if (!session?.token) {
-      setOwnCount(activeCheckin?.venue.id === venue.id ? activeCheckin.momentCount : momentCount);
-      setOthersCount(DEMO_OTHERS_COUNT);
+      const cached = activeCheckinRef.current;
+      setOwnCount(cached?.venue.id === currentVenue.id ? cached.momentCount : momentCount);
+      setOthersCount(0);
       return;
     }
 
@@ -61,13 +66,13 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
       }
       const nextOwn = checkinRes.value.checkin.activeMomentCount;
       setOwnCount(nextOwn);
-      setActiveCheckin({ venue, momentCount: nextOwn });
+      setActiveCheckin({ venue: currentVenue, momentCount: nextOwn });
     }
 
     if (deckRes.status === 'fulfilled') {
       setOthersCount(deckRes.value.data.length);
     }
-  }, [activeCheckin, momentCount, navigation, session?.token, setActiveCheckin, venue]);
+  }, [momentCount, navigation, session?.token, setActiveCheckin, venue.id]);
 
   useFocusEffect(
     useCallback(() => {

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { Pressable, ScrollView, Text, View } from 'react-native';
@@ -25,16 +25,26 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
   const { session, setSession, activeCheckin, setActiveCheckin } = useSession();
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const setSessionRef = useRef(setSession);
+  setSessionRef.current = setSession;
+  const setActiveCheckinRef = useRef(setActiveCheckin);
+  setActiveCheckinRef.current = setActiveCheckin;
   const [profile, setProfile] = useState<MeProfile | null>(session?.user ?? null);
   const [moments, setMoments] = useState<MyMomentItem[]>([]);
   const [cancelling, setCancelling] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
+  useEffect(() => {
+    if (session?.user) {
+      setProfile(session.user);
+    }
+  }, [session?.user]);
+
   const loadProfileData = useCallback(async () => {
     const activeSession = sessionRef.current;
-    setProfile(activeSession?.user ?? null);
 
     if (!activeSession?.token) {
+      setProfile(null);
       setMoments([]);
       return;
     }
@@ -46,15 +56,16 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
     ]);
 
     if (meRes.status === 'fulfilled') {
-      setProfile(meRes.value);
-      setSession({
-        ...activeSession,
-        account: meRes.value.displayName,
-        user: {
-          ...meRes.value,
-          avatarUrl: activeSession.user?.avatarUrl ?? meRes.value.avatarUrl,
-        },
-      });
+      const fresh = meRes.value;
+      setProfile(fresh);
+      const latestSession = sessionRef.current;
+      if (latestSession && latestSession.token === activeSession.token) {
+        setSessionRef.current({
+          ...latestSession,
+          account: fresh.displayName,
+          user: fresh,
+        });
+      }
     }
 
     if (checkinRes.status === 'fulfilled') {
@@ -73,16 +84,16 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
           eligible: true,
           isCurrent: true,
         };
-        setActiveCheckin({ venue: mappedVenue, momentCount: current.activeMomentCount });
+        setActiveCheckinRef.current({ venue: mappedVenue, momentCount: current.activeMomentCount });
       } else {
-        setActiveCheckin(null);
+        setActiveCheckinRef.current(null);
       }
     }
 
     if (momentsRes.status === 'fulfilled') {
       setMoments(momentsRes.value.data.filter((m) => m.status === 'active'));
     }
-  }, [session?.token, setActiveCheckin, setSession]);
+  }, [session?.token]);
 
   useFocusEffect(
     useCallback(() => {
@@ -124,10 +135,8 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
   }
 
   const displayName =
-    profile?.displayName ?? session?.user?.displayName ?? session?.account ?? 'I luv BK';
-  const interests = profile?.interests?.length
-    ? profile.interests
-    : ['Cà phê', 'Nhạc live', 'Du lịch'];
+    profile?.displayName ?? session?.user?.displayName ?? session?.account ?? 'Người dùng Flip';
+  const interests = profile?.interests ?? session?.user?.interests ?? [];
   const avatarUri = profile?.avatarUrl ?? session?.user?.avatarUrl ?? null;
 
   const activeVenueName = activeCheckin?.venue.fullName || activeCheckin?.venue.name || '';
@@ -166,9 +175,11 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
             <Text numberOfLines={1} style={profileStyles.displayNameText}>
               {displayName}
             </Text>
-            <Text numberOfLines={2} style={profileStyles.interestsLine}>
-              ✨ {interests.join(' · ')}
-            </Text>
+            {interests.length > 0 && (
+              <Text numberOfLines={2} style={profileStyles.interestsLine}>
+                ✨ {interests.join(' · ')}
+              </Text>
+            )}
           </View>
         </View>
 

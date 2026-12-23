@@ -15,7 +15,7 @@ import type { ScreenProps } from '../../navigation/types';
 import { ApiError, fetchNearbyVenues, type LocationSnapshot } from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
-import { CheckInMapPreview, CheckInScaffold, DEMO_VENUES, type CheckInVenue } from './CheckInShared';
+import { CheckInMapPreview, CheckInScaffold, type CheckInVenue } from './CheckInShared';
 import { checkInSharedStyles } from './CheckInShared.styles';
 import { checkInScreenStyles } from './CheckInScreens.styles';
 import { captureVerifiedLocation } from './useDeviceLocation';
@@ -127,29 +127,12 @@ export function LocationVerification({ navigation }: ScreenProps<'LocationVerifi
     [sheetHeight, snapSheetTo],
   );
 
-  const applyFallbackVenues = useCallback((loc?: LocationSnapshot | null) => {
-    const fallbackSnapshot: LocationSnapshot = loc ?? {
-      latitude: 10.8804,
-      longitude: 106.8054,
-      accuracy: 9,
-      capturedAt: new Date().toISOString(),
-    };
-    const list = DEMO_VENUES.map((item) => ({
-      ...item,
-      latitude: fallbackSnapshot.latitude,
-      longitude: fallbackSnapshot.longitude,
-      accuracy: fallbackSnapshot.accuracy,
-      capturedAt: fallbackSnapshot.capturedAt,
-    }));
-    setSnapshot((prev) => prev ?? fallbackSnapshot);
-    setVenues(list);
-    setSelected(list[0] ?? null);
-  }, []);
-
   const loadVenuesFromBackend = useCallback(
     async (loc: LocationSnapshot) => {
       if (!session?.token) {
-        applyFallbackVenues(loc);
+        setVenues([]);
+        setSelected(null);
+        setApiError('Cần đăng nhập để tải danh sách địa điểm gần bạn.');
         return;
       }
 
@@ -189,16 +172,20 @@ export function LocationVerification({ navigation }: ScreenProps<'LocationVerifi
           setVenues([]);
           return;
         }
-        if (err instanceof ApiError) {
-          setApiError(err.message);
-        } else {
-          applyFallbackVenues(loc);
-        }
+        setVenues([]);
+        setSelected(null);
+        setApiError(
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : 'Không kết nối được máy chủ để tải địa điểm.',
+        );
       } finally {
         setLoadingVenues(false);
       }
     },
-    [applyFallbackVenues, session?.token],
+    [session?.token],
   );
 
   const requestGpsAndVenues = useCallback(async () => {
@@ -211,10 +198,6 @@ export function LocationVerification({ navigation }: ScreenProps<'LocationVerifi
     setLoadingGps(false);
 
     if (!result.ok) {
-      if (!session?.token && result.reason === 'unavailable') {
-        applyFallbackVenues();
-        return;
-      }
       setGpsFailure({ reason: result.reason, message: result.message });
       setSnapshot(result.reason === 'inaccurate' ? (result.snapshot ?? null) : null);
       setVenues([]);
@@ -223,7 +206,7 @@ export function LocationVerification({ navigation }: ScreenProps<'LocationVerifi
 
     setSnapshot(result.snapshot);
     await loadVenuesFromBackend(result.snapshot);
-  }, [applyFallbackVenues, loadVenuesFromBackend, session?.token]);
+  }, [loadVenuesFromBackend]);
 
   useEffect(() => {
     void requestGpsAndVenues();

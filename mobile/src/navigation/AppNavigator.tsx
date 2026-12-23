@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createNavigationContainerRef, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -46,13 +46,13 @@ export default function AppNavigator() {
     const [activeCheckin, setActiveCheckin] = useState<ActiveCheckinState | null>(null);
     const refreshTokenRef = useRef<string | undefined>(undefined);
 
-    function setSession(next: Session | null) {
+    const setSession = useCallback((next: Session | null) => {
         refreshTokenRef.current = next?.refreshToken;
         setSessionState(next);
         if (!next) {
             setActiveCheckin(null);
         }
-    }
+    }, []);
 
     // One refresh at a time: requests that get 401 together share it. A second
     // refresh with the same token would look like a reused (stolen) token to the

@@ -1,36 +1,26 @@
-import { useRef, useState, type ComponentProps, type ComponentRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ComponentRef } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
-import { Image, KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { ScreenProps } from '../../navigation/types';
+import {
+  ApiError,
+  blockUserApi,
+  getMatchApi,
+  getMessagesApi,
+  reportMatchUserApi,
+  sendMessageApi,
+  unmatchApi,
+  type ChatMessageItem,
+} from '../../services/api';
+import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
 import { chatStyles } from './ChatScreen.styles';
-
-type ChatMessage = {
-  id: string;
-  mine: boolean;
-  text: string;
-  time: string;
-  read?: boolean;
-  imageUri?: string;
-};
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
 const QUICK_EMOJIS = ['😊', '😂', '❤️', '🥰', '👍', '🔥'];
-
-const INITIAL_MESSAGES: ChatMessage[] = [
-  { id: 'c1', mine: false, text: 'Bạn đang ở H6 ở NMT hả?', time: '14:02' },
-  { id: 'c2', mine: true, text: 'Đúng rồi, mình đang lấy góc thì xíu nè!', time: '14:05', read: true },
-  { id: 'c3', mine: false, text: 'Học chung không?', time: '14:07' },
-];
-
-function formatMessageTime(date = new Date()): string {
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${hours}:${minutes}`;
-}
 
 const SHEET_ACTIONS: {
   key: 'report' | 'block' | 'unmatch';
@@ -58,16 +48,83 @@ const SHEET_ACTIONS: {
   },
 ];
 
-export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
-  const partnerName = route.params.partnerName ?? 'Thảo';
-  const initial = route.params.initial ?? partnerName.charAt(0).toUpperCase();
+function formatMessageTime(iso?: string): string {
+  const date = iso ? new Date(iso) : new Date();
+  if (!Number.isFinite(date.getTime())) return '';
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
 
-  const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
+export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
+  const { session } = useSession();
+  const token = session?.token;
+  const myUserId = session?.user?.id;
+  const matchId = route.params.matchId;
+
+  const [partnerName, setPartnerName] = useState(route.params.partnerName ?? '');
+  const initial = (route.params.initial ?? partnerName.charAt(0).toUpperCase()) || '?';
+
+  const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [loading, setLoading] = useState(Boolean(token));
+  const [sending, setSending] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
   const [draft, setDraft] = useState('');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const loadConversation = useCallback(
+    async (silent = false) => {
+      if (!token || !matchId) {
+        setLoading(false);
+        return;
+      }
+      if (!silent) setLoading(true);
+      try {
+        const [msgRes, matchRes] = await Promise.all([
+          getMessagesApi(token, matchId, null, 50),
+          partnerName ? Promise.resolve(null) : getMatchApi(token, matchId).catch(() => null),
+        ]);
+        if (matchRes?.partner.displayName) {
+          setPartnerName(matchRes.partner.displayName);
+        }
+        setMessages([...msgRes.data].reverse());
+      } catch (err) {
+        if (!silent) {
+          setNotice(
+            err instanceof ApiError
+              ? err.message
+              : err instanceof Error
+                ? err.message
+                : 'Không tải được tin nhắn.',
+          );
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [matchId, partnerName, token],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadConversation(false);
+      const interval = setInterval(() => {
+        void loadConversation(true);
+      }, 4000);
+      return () => clearInterval(interval);
+    }, [loadConversation]),
+  );
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: false });
+      }, 60);
+    }
+  }, [messages.length]);
 
   function handleBack() {
     const state = navigation.getState();
@@ -79,52 +136,77 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
     navigation.navigate('ChatList');
   }
 
-  function appendMessage(msg: Omit<ChatMessage, 'id' | 'time'>) {
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: String(Date.now()),
-        time: formatMessageTime(),
-        ...msg,
-      },
-    ]);
-    setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }, 60);
-  }
-
-  function handleSend() {
+  async function handleSend() {
     const trimmed = draft.trim();
-    if (!trimmed) return;
-    appendMessage({ mine: true, text: trimmed, read: true });
-    setDraft('');
-    setEmojiOpen(false);
-  }
-
-  async function handlePickImage() {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      quality: 0.75,
-    });
-    if (!result.canceled && result.assets[0]?.uri) {
-      appendMessage({ mine: true, text: '', read: true, imageUri: result.assets[0].uri });
+    if (!trimmed || sending || !token) return;
+    setSending(true);
+    setNotice('');
+    try {
+      const sent = await sendMessageApi(token, matchId, trimmed);
+      setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
+      setDraft('');
+      setEmojiOpen(false);
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }, 60);
+    } catch (err) {
+      setNotice(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Không gửi được tin nhắn.',
+      );
+    } finally {
+      setSending(false);
     }
   }
 
-  function handleSheetAction(key: 'report' | 'block' | 'unmatch') {
+  async function handleSheetAction(key: 'report' | 'block' | 'unmatch') {
+    if (actionBusy) return;
     setSheetOpen(false);
-    if (key === 'report') {
-      setNotice(`Đã gửi báo cáo đối với ${partnerName}.`);
+    if (!token) {
+      setNotice('Cần đăng nhập để thực hiện thao tác này.');
       return;
     }
-    navigation.navigate('ChatList', {
-      removedId: route.params.matchId,
-      statusNotice: key === 'block' ? `Đã chặn ${partnerName}.` : `Đã bỏ Match với ${partnerName}.`,
-    });
+
+    setActionBusy(true);
+    setNotice('');
+    try {
+      if (key === 'report') {
+        await reportMatchUserApi(token, matchId, 'harassment');
+        setNotice(`Đã gửi báo cáo đối với ${partnerName || 'người dùng này'}.`);
+        return;
+      }
+      if (key === 'block') {
+        await blockUserApi(token, matchId);
+        navigation.navigate('ChatList', {
+          removedId: matchId,
+          statusNotice: `Đã chặn ${partnerName || 'người dùng này'}.`,
+        });
+        return;
+      }
+      await unmatchApi(token, matchId);
+      navigation.navigate('ChatList', {
+        removedId: matchId,
+        statusNotice: `Đã bỏ Match với ${partnerName || 'người dùng này'}.`,
+      });
+    } catch (err) {
+      setNotice(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Thao tác thất bại. Vui lòng thử lại.',
+      );
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={chatStyles.chatShell}>
-      <KeyboardAvoidingView behavior="padding" style={chatStyles.chatContainer}>
+      <View style={chatStyles.chatContainer}>
         <View style={chatStyles.chatHeader}>
           <View style={chatStyles.chatHeaderLeft}>
             <Pressable
@@ -142,7 +224,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
               <View style={chatStyles.onlineDot} />
             </View>
             <View style={chatStyles.chatHeaderMeta}>
-              <Text style={chatStyles.chatHeaderName}>{partnerName}</Text>
+              <Text style={chatStyles.chatHeaderName}>{partnerName || 'Cuộc trò chuyện'}</Text>
               <Text style={chatStyles.chatHeaderStatus}>Đang hoạt động</Text>
             </View>
           </View>
@@ -150,6 +232,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           <Pressable
             accessibilityLabel="Tùy chọn trò chuyện"
             accessibilityRole="button"
+            disabled={actionBusy}
             onPress={() => setSheetOpen(true)}
             style={({ pressed }) => [chatStyles.headerCircleBtn, pressed && chatStyles.pressed]}
           >
@@ -170,37 +253,40 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
             <View style={chatStyles.dayDividerLine} />
           </View>
 
-          {messages.map((item) => (
-            <View
-              key={item.id}
-              style={item.mine ? chatStyles.bubbleRowRight : chatStyles.bubbleRowLeft}
-            >
-              <View style={item.mine ? chatStyles.bubbleMine : chatStyles.bubblePartner}>
-                {item.imageUri ? (
-                  <Image resizeMode="cover" source={{ uri: item.imageUri }} style={chatStyles.bubbleImage} />
-                ) : (
-                  <Text style={item.mine ? chatStyles.bubbleMineText : chatStyles.bubblePartnerText}>
-                    {item.text}
-                  </Text>
-                )}
-              </View>
+          {loading ? (
+            <ActivityIndicator color={colors.primary} size="small" style={{ marginTop: 24 }} />
+          ) : messages.length === 0 ? (
+            <Text style={[chatStyles.metaTime, { textAlign: 'center', marginTop: 12 }]}>
+              Hãy gửi lời chào đầu tiên nhé!
+            </Text>
+          ) : (
+            messages.map((item) => {
+              const mine = myUserId ? item.senderId === myUserId : false;
+              return (
+                <View
+                  key={item.id}
+                  style={mine ? chatStyles.bubbleRowRight : chatStyles.bubbleRowLeft}
+                >
+                  <View style={mine ? chatStyles.bubbleMine : chatStyles.bubblePartner}>
+                    <Text style={mine ? chatStyles.bubbleMineText : chatStyles.bubblePartnerText}>
+                      {item.content}
+                    </Text>
+                  </View>
 
-              {item.mine ? (
-                <View style={chatStyles.metaRowRight}>
-                  <Text style={chatStyles.metaTime}>{item.time}</Text>
-                  <Ionicons
-                    color={item.read ? colors.primary : colors.muted}
-                    name="checkmark-done"
-                    size={14}
-                  />
+                  {mine ? (
+                    <View style={chatStyles.metaRowRight}>
+                      <Text style={chatStyles.metaTime}>{formatMessageTime(item.createdAt)}</Text>
+                      <Ionicons color={colors.primary} name="checkmark-done" size={14} />
+                    </View>
+                  ) : (
+                    <View style={chatStyles.metaRowLeft}>
+                      <Text style={chatStyles.metaTime}>{formatMessageTime(item.createdAt)}</Text>
+                    </View>
+                  )}
                 </View>
-              ) : (
-                <View style={chatStyles.metaRowLeft}>
-                  <Text style={chatStyles.metaTime}>{item.time}</Text>
-                </View>
-              )}
-            </View>
-          ))}
+              );
+            })
+          )}
           {!!notice && <Text style={chatStyles.noticeBanner}>{notice}</Text>}
         </ScrollView>
 
@@ -223,7 +309,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           <Pressable
             accessibilityLabel="Chọn ảnh"
             accessibilityRole="button"
-            onPress={() => void handlePickImage()}
+            onPress={() => setNotice('Gửi ảnh trong chat chưa được hỗ trợ ở phiên bản này.')}
             style={({ pressed }) => [chatStyles.composerIconCircle, pressed && chatStyles.pressed]}
           >
             <Ionicons color={colors.primary} name="image-outline" size={20} />
@@ -232,13 +318,14 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           <View style={chatStyles.composerInputPill}>
             <TextInput
               accessibilityLabel="Nhập tin nhắn"
+              editable={!sending}
               maxLength={500}
               placeholder="Nhắn tin..."
               placeholderTextColor={colors.muted}
               style={chatStyles.composerInput}
               value={draft}
               onChangeText={setDraft}
-              onSubmitEditing={handleSend}
+              onSubmitEditing={() => void handleSend()}
             />
             <Pressable
               accessibilityLabel="Chọn biểu tượng cảm xúc"
@@ -253,13 +340,14 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           <Pressable
             accessibilityLabel="Gửi tin nhắn"
             accessibilityRole="button"
-            onPress={handleSend}
+            disabled={sending || !draft.trim()}
+            onPress={() => void handleSend()}
             style={({ pressed }) => [chatStyles.sendButton, pressed && chatStyles.pressed]}
           >
             <Ionicons color={colors.onPrimary} name="paper-plane-outline" size={18} />
           </Pressable>
         </View>
-      </KeyboardAvoidingView>
+      </View>
 
       <Modal
         animationType="fade"
@@ -273,7 +361,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
               <Pressable
                 key={action.key}
                 accessibilityRole="button"
-                onPress={() => handleSheetAction(action.key)}
+                onPress={() => void handleSheetAction(action.key)}
                 style={({ pressed }) => [chatStyles.sheetActionRow, pressed && chatStyles.pressed]}
               >
                 <View style={chatStyles.sheetActionIcon}>

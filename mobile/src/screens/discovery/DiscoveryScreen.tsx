@@ -11,6 +11,7 @@ import {
   getCurrentCheckinApi,
   getDiscoveryDeckApi,
   reactToMomentApi,
+  reportMomentApi,
 } from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
@@ -26,7 +27,6 @@ type DeckItem = {
   photoUrl?: string;
   expiresAt?: string;
   fallbackImage: ReturnType<typeof require>;
-  isDemo?: boolean;
 };
 
 const BACKDROP_CARD_LAYERS: {
@@ -43,27 +43,8 @@ const BACKDROP_CARD_LAYERS: {
   { backgroundColor: '#FCE4EC', borderColor: '#F1BDD0', rotate: '2.5deg', translateX: 4, translateY: 9 },
 ];
 
-const DEMO_MOMENTS: DeckItem[] = [
-  {
-    id: 'm1',
-    authorName: 'Thảo',
-    caption: 'Có ai cùng ôn thi cuối kỳ không? ☕',
-    venueLabel: 'Tòa H6 · Bách khoa',
-    fallbackImage: require('../../../assets/auth/step2.png'),
-    isDemo: true,
-  },
-  {
-    id: 'm2',
-    authorName: 'Minh',
-    caption: 'Cùng học nhóm ở đây nhé! 📚',
-    venueLabel: 'Tòa H6 · Bách khoa',
-    fallbackImage: require('../../../assets/auth/step3.png'),
-    isDemo: true,
-  },
-];
-
 function formatRemainingTime(expiresAtIso?: string, fallback?: string): string {
-  if (!expiresAtIso) return fallback ?? '1g 12p';
+  if (!expiresAtIso) return fallback ?? '';
   const diffMs = new Date(expiresAtIso).getTime() - Date.now();
   if (!Number.isFinite(diffMs) || diffMs <= 0) return '0p';
   const totalMinutes = Math.max(1, Math.ceil(diffMs / 60000));
@@ -77,13 +58,13 @@ function formatRemainingTime(expiresAtIso?: string, fallback?: string): string {
 
 export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Discovery'>) {
   const { session } = useSession();
-  const venueName = route.params?.venueName ?? 'Tòa H6 · Bách khoa';
-  const remainingTimeParam = route.params?.remainingTime ?? '1g 12p';
+  const venueName = route.params?.venueName ?? 'địa điểm hiện tại';
+  const remainingTimeParam = route.params?.remainingTime ?? '';
   const fromLikedNotification = route.params?.fromLikedNotification ?? false;
   const paramUnavailable = route.params?.unavailable ?? false;
   const focusMoment = route.params?.focusMoment;
 
-  const [cards, setCards] = useState<DeckItem[]>(DEMO_MOMENTS);
+  const [cards, setCards] = useState<DeckItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -108,7 +89,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
 
   const loadDeck = useCallback(async () => {
     if (!session?.token || paramUnavailable) {
-      setCards(DEMO_MOMENTS);
+      setCards([]);
       setNextCursor(null);
       setRequiresCheckin(false);
       setRestrictionMessage('');
@@ -168,9 +149,9 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
         }
         setNotice(error.message);
       } else {
-        // Offline / server not running -> keep demo deck smoothly
-        setCards(DEMO_MOMENTS);
+        setCards([]);
         setNextCursor(null);
+        setNotice(error instanceof Error ? error.message : 'Không kết nối được máy chủ.');
       }
     } finally {
       setLoading(false);
@@ -236,22 +217,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   );
 
   async function handleLike() {
-    if (!currentMoment || reacting) return;
-
-    if (fromLikedNotification && currentMoment.isDemo) {
-      navigation.navigate('Match', {
-        partnerName: currentMoment.authorName,
-        matchId: 'match-' + currentMoment.id,
-      });
-      return;
-    }
-
-    if (!session?.token || currentMoment.isDemo) {
-      const nextIdx = currentIndex + 1;
-      setNotice('');
-      setCurrentIndex(nextIdx);
-      return;
-    }
+    if (!currentMoment || reacting || !session?.token) return;
 
     setReacting(true);
     try {
@@ -295,7 +261,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
     if (reacting) return;
 
     const targetMoment = currentMoment;
-    if (session?.token && targetMoment && !targetMoment.isDemo) {
+    if (session?.token && targetMoment) {
       void reactToMomentApi(
         targetMoment.id,
         'pass',
@@ -308,6 +274,28 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
     setNotice(message ?? '');
     setCurrentIndex(nextIdx);
     void loadMoreIfNeeded(nextIdx);
+  }
+
+  async function handleReport() {
+    if (!currentMoment || reacting || !session?.token) return;
+    setReacting(true);
+    try {
+      await reportMomentApi(session.token, currentMoment.id, 'inappropriate');
+      const nextIdx = currentIndex + 1;
+      setNotice('');
+      setCurrentIndex(nextIdx);
+      void loadMoreIfNeeded(nextIdx);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        setUnavailable(true);
+      } else if (error instanceof ApiError) {
+        setNotice(error.message);
+      } else {
+        setNotice('Không thể gửi báo cáo lúc này.');
+      }
+    } finally {
+      setReacting(false);
+    }
   }
 
   function handleResetDeck() {
@@ -532,7 +520,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
                 <Pressable
                   accessibilityRole="button"
                   disabled={reacting}
-                  onPress={() => advanceCard()}
+                  onPress={() => void handleReport()}
                   style={({ pressed }) => [discoveryStyles.actionItem, pressed && checkInSharedStyles.pressed]}
                 >
                   <View style={discoveryStyles.reportCircle}>
