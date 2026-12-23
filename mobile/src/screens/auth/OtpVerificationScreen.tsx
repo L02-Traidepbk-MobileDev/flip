@@ -1,5 +1,6 @@
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { Button, Screen } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
 import { ApiError, getDeviceId, requestOtpApi, verifyOtpApi } from '../../services/api';
@@ -30,6 +31,8 @@ export function OtpVerificationScreen({ route, navigation }: ScreenProps<'OtpVer
   const [resending, setResending] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(() => computeRemainingSeconds(resendAvailableAt));
   const [resentNotice, setResentNotice] = useState('');
+  /** Name of the existing account a sign-up landed in; shows the notice before going on. */
+  const [existingAccount, setExistingAccount] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(0);
   const inputRefs = useRef<(ComponentRef<typeof TextInput> | null)[]>([]);
 
@@ -127,9 +130,11 @@ export function OtpVerificationScreen({ route, navigation }: ScreenProps<'OtpVer
     } catch (err) {
       if (err instanceof ApiError) {
         setOtpError(err.message);
-      } else {
+      } else if (__DEV__) {
         setSecondsLeft(DEFAULT_RESEND_SECONDS);
         setResentNotice(`Chế độ xem trước: dùng mã ${FALLBACK_DEMO_OTP}.`);
+      } else {
+        setOtpError('Không kết nối được máy chủ. Vui lòng thử lại.');
       }
     } finally {
       setResending(false);
@@ -165,14 +170,33 @@ export function OtpVerificationScreen({ route, navigation }: ScreenProps<'OtpVer
         user: res.user,
       });
 
+      // Signed up with a phone that already has an account: the backend logs in
+      // to that account and ignores the new nickname, so say so before going on.
+      if (nickname && !res.isNewAccount) {
+        setExistingAccount(res.user.displayName);
+        return;
+      }
+
       navigation.reset({
         index: 0,
         routes: [{ name: res.isNewAccount ? 'CheckInIntro' : 'CheckInHome' }],
       });
     } catch (err) {
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError && !nickname && err.hasFieldError('displayName')) {
+        // Logging in with a phone that has no account yet (UC-15 -> UC-01). The
+        // backend checks this before using up the code, so the user can sign up.
+        // The code just sent still blocks a new one for a while, so pass the time on.
+        navigation.replace('PhoneSignUp', {
+          phone,
+          notice: 'Số này chưa có tài khoản. Hãy nhập biệt danh để đăng ký.',
+          resendAvailableAt: new Date(Date.now() + secondsLeft * 1000).toISOString(),
+        });
+      } else if (err instanceof ApiError) {
         setOtpError(err.message);
+      } else if (!__DEV__) {
+        setOtpError('Không kết nối được máy chủ. Vui lòng thử lại.');
       } else if (otp === FALLBACK_DEMO_OTP) {
+        // Preview without a backend, development builds only: no session is created.
         navigation.navigate('CheckInIntro');
       } else {
         setOtpError(`Không kết nối được máy chủ (chế độ xem trước dùng mã ${FALLBACK_DEMO_OTP}).`);
@@ -182,8 +206,31 @@ export function OtpVerificationScreen({ route, navigation }: ScreenProps<'OtpVer
     }
   }
 
+  function continueToApp() {
+    setExistingAccount(null);
+    navigation.reset({ index: 0, routes: [{ name: 'CheckInHome' }] });
+  }
+
   return (
     <Screen full>
+      <Modal animationType="fade" onRequestClose={continueToApp} transparent visible={existingAccount !== null}>
+        <View style={otpStyles.dialogBackdrop}>
+          <View accessibilityViewIsModal style={otpStyles.dialogCard}>
+            <View style={otpStyles.dialogIcon}>
+              <Ionicons color={colors.primary} name="person-circle" size={34} />
+            </View>
+            <Text style={otpStyles.dialogTitle}>Chào mừng bạn quay lại!</Text>
+            <Text style={otpStyles.dialogBody}>
+              Số {phone} đã có tài khoản, nên Flip đăng nhập bạn vào tài khoản{' '}
+              <Text style={otpStyles.dialogName}>{existingAccount}</Text>.
+            </Text>
+            <Text style={otpStyles.dialogHint}>Muốn dùng biệt danh khác? Bạn có thể đổi trong Hồ sơ.</Text>
+            <View style={otpStyles.dialogActions}>
+              <Button label="Vào Flip" onPress={continueToApp} />
+            </View>
+          </View>
+        </View>
+      </Modal>
       <View style={authStyles.screenContainer}>
         <FlipHeader
           title="Nhập mã xác minh OTP"
@@ -256,7 +303,7 @@ export function OtpVerificationScreen({ route, navigation }: ScreenProps<'OtpVer
           </View>
 
           <Text style={otpStyles.demoHint}>
-            {resentNotice || 'Kiểm tra terminal backend để lấy mã OTP khi chạy dev.'}
+            {resentNotice || (__DEV__ ? 'Chưa cấu hình eSMS thì mã OTP được in ở terminal backend.' : '')}
           </Text>
         </View>
 

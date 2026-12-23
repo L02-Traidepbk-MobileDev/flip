@@ -91,6 +91,10 @@ function loadService(name, steps) {
         effects.push({ action: "settleCheckin" });
       },
     },
+
+    "@/features/check-in/serializers": {
+      avatarUrl: (_origin, stored) => stored,
+    },
   };
 
   const source = readFileSync(

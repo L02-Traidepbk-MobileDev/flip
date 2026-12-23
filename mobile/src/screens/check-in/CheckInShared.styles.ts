@@ -135,6 +135,24 @@ export const checkInSharedStyles = StyleSheet.create({
   tabItemActive: {
     backgroundColor: colors.primarySoft,
   },
+  tabBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -10,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
+  },
+  tabBadgeText: {
+    fontFamily: fonts.semibold,
+    fontSize: 10,
+    lineHeight: 12,
+    color: colors.onPrimary,
+  },
   tabLabel: {
     ...typography.label,
     fontFamily: fonts.medium,

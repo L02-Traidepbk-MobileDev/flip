@@ -256,22 +256,13 @@ export async function sendMessage(params: {
       };
     }
 
-    // UC-10: in-app message notification.
+    // UC-10: in-app message notification. One unread per Match: a new message
+    // moves the unread one to the top instead of adding another (migration 004).
     await client.query(
-      `INSERT INTO notifications (
-         user_id,
-         type,
-         text,
-         actor_user_id,
-         match_id
-       )
-       VALUES (
-         $1,
-         'MESSAGE',
-         'Bạn có tin nhắn mới.',
-         $2,
-         $3
-       )`,
+      `INSERT INTO notifications (user_id, type, text, actor_user_id, match_id)
+       VALUES ($1, 'MESSAGE', 'Bạn có tin nhắn mới.', $2, $3)
+       ON CONFLICT (user_id, match_id) WHERE type = 'MESSAGE' AND read_at IS NULL
+       DO UPDATE SET created_at = NOW(), actor_user_id = EXCLUDED.actor_user_id`,
       [recipientId, userId, matchId],
     );
 

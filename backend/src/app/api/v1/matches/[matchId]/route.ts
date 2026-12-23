@@ -1,6 +1,6 @@
 import { unmatch } from "@/features/moderation/connection-service";
 import { requireUser } from "@/lib/auth";
-import { isUuid, notFound, route } from "@/lib/http";
+import { isUuid, notFound, publicOrigin, route } from "@/lib/http";
 import { getMatch } from "@/features/matches/service";
 
 type Context = {
@@ -23,6 +23,7 @@ export const GET = route(
     const match = await getMatch(
       user.userId,
       matchId,
+      publicOrigin(request),
     );
 
     return Response.json(match);

@@ -93,6 +93,17 @@ export function CreateMomentScreen({ route, navigation }: ScreenProps<'CreateMom
         routes: [{ name: 'CheckedIn', params: { ...venue, momentCount: nextCount } }],
       });
     } catch (err) {
+      // The backend answered with a 4xx and stored it under this key. The next try
+      // sends different data (confirmVenueSwitch, new GPS), so it needs a new key.
+      // Keep the key after a network error, a 5xx or IDEMPOTENCY_IN_PROGRESS: the
+      // retry is the same request and must not create a second Moment.
+      if (
+        err instanceof ApiError &&
+        err.status < 500 &&
+        err.code !== 'IDEMPOTENCY_IN_PROGRESS'
+      ) {
+        idempotencyKeyRef.current = createIdempotencyKey();
+      }
       if (err instanceof ApiError && err.code === 'VENUE_SWITCH_CONFIRMATION_REQUIRED') {
         setConfirmVenueSwitch(true);
         setError('Bạn đang check-in ở nơi khác. Bấm gửi thêm lần nữa để xác nhận đổi địa điểm.');

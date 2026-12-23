@@ -4,6 +4,7 @@ import {
   encodeCursor,
   isUuid,
   parseLimit,
+  publicOrigin,
   route,
 } from "@/lib/http";
 import {
@@ -64,7 +65,7 @@ export const GET = route(async (request) => {
   const last = page[page.length - 1];
 
   return Response.json({
-    data: page.map(serializeMatch),
+    data: page.map((row) => serializeMatch(row, publicOrigin(request))),
     page: {
       limit,
       hasMore,

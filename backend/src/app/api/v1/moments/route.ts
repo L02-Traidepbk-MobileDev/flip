@@ -7,6 +7,7 @@ import { detectPhotoType } from "@/lib/images";
 import { deleteObject, saveObject } from "@/lib/storage";
 import { serializeCheckin, serializeMyMoment } from "@/features/check-in/serializers";
 import { createMoment } from "@/features/check-in/service";
+import { notifyNewMoment } from "@/features/notifications/service";
 
 /** Room for the other multipart fields on top of the photo itself. */
 const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
@@ -138,6 +139,17 @@ export const POST = route(async (request, _context: unknown, requestId) => {
           caption,
           confirmVenueSwitch,
           photo: { storageKey, mimeType: photoType.mimeType, sizeBytes: photoBytes.length },
+        });
+        // UC-10: tell the people discovering at this venue. Runs after the Moment
+        // is published, and inside the idempotent block, so a retried request does
+        // not notify twice. A failure here must not undo or fail the publish.
+        await notifyNewMoment({
+          authorId: user.userId,
+          momentId,
+          authorCheckinId: checkin.check_in_id,
+          locationId: checkin.location_id,
+        }).catch((error) => {
+          console.error(`[${requestId}] NEW_MOMENT notifications failed`, error);
         });
         const origin = publicOrigin(request);
         return {

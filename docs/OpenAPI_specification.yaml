@@ -1521,6 +1521,36 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+  /notifications/read-all:
+    post:
+      tags:
+        - Notifications
+      summary: Đánh dấu đã đọc tất cả thông báo
+      description: UC-10. Đánh dấu mọi thông báo chưa đọc của mình là đã đọc, không mở nội dung đích nên
+        không kiểm tra quyền truy cập. Gọi lại không đổi gì (`markedRead` = 0).
+      operationId: markAllNotificationsRead
+      responses:
+        '200':
+          description: Số thông báo vừa được đánh dấu đã đọc
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [markedRead, unreadCount]
+                properties:
+                  markedRead:
+                    type: integer
+                    minimum: 0
+                  unreadCount:
+                    type: integer
+                    enum: [0]
+              example:
+                markedRead: 5
+                unreadCount: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /notifications/{notificationId}/open:
     post:
       tags:
@@ -1537,7 +1567,8 @@ paths:
           client cho chọn Khám phá Moment khác hoặc về Thông báo. Không tự khôi phục Like hết hiệu lực.
         - `match`, `message`: mở kết nối/Chat còn hoạt động; kết nối đã kết thúc trả 410 và không mở lại
           Chat/hồ sơ cũ.
-        - `new_moment`: mở Discovery nếu đủ điều kiện, nếu không trả 403.
+        - `new_moment`: mở Discovery (`discovery`) nếu đủ điều kiện; nếu mình không còn Moment hợp lệ
+          thì trả `post_prompt` để client hướng dẫn đăng Moment mới. Tài khoản bị hạn chế: 403.
         - `moment_expired`: trả Moment đã hết hạn kèm `canDiscover`; còn Moment hợp lệ thì cho tiếp tục
           Discovery, nếu không client hướng dẫn đăng mới.
       operationId: openNotification

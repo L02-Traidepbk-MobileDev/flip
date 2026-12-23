@@ -46,6 +46,11 @@ export function photoUrl(origin: string, storageKey: string) {
   return `${origin}/api/v1/media/${storageKey}`;
 }
 
+/** users.avatar_url holds a storage key for uploaded avatars; anything else is returned as is. */
+export function avatarUrl(origin: string, stored: string | null): string | null {
+  return stored && /^avatars\/[0-9a-f-]{36}\.(jpg|png|webp)$/.test(stored) ? photoUrl(origin, stored) : stored;
+}
+
 function myMomentStatus(row: MomentRow, now: Date) {
   switch (row.status) {
     case "ACTIVE":

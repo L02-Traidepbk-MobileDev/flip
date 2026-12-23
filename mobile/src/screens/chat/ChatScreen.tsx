@@ -1,7 +1,7 @@
 import { useRef, useState, type ComponentProps, type ComponentRef } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { ScreenProps } from '../../navigation/types';
 import { colors } from '../../theme/tokens';
@@ -124,7 +124,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={chatStyles.chatShell}>
-      <View style={chatStyles.chatContainer}>
+      <KeyboardAvoidingView behavior="padding" style={chatStyles.chatContainer}>
         <View style={chatStyles.chatHeader}>
           <View style={chatStyles.chatHeaderLeft}>
             <Pressable
@@ -259,7 +259,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
             <Ionicons color={colors.onPrimary} name="paper-plane-outline" size={18} />
           </Pressable>
         </View>
-      </View>
+      </KeyboardAvoidingView>
 
       <Modal
         animationType="fade"

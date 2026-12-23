@@ -1,5 +1,5 @@
 import { requireUser } from "@/lib/auth";
-import { isUuid, notFound, route, validationError } from "@/lib/http";
+import { isUuid, notFound, publicOrigin, route, validationError } from "@/lib/http";
 import {
   fingerprint,
   IDEMPOTENCY_HEADER,
@@ -63,6 +63,7 @@ export const POST = route(async (request, context: Context, requestId) => {
         userId: user.userId,
         momentId,
         type: type as ReactionType,
+        origin: publicOrigin(request),
       }),
   );
 });

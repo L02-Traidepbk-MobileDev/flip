@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getDatabasePool, withTransaction } from "@/lib/database";
 import { RULES } from "@/lib/env";
+import { avatarUrl } from "@/features/check-in/serializers";
 import { ApiError, validationError } from "@/lib/http";
 import { sendOtpSms } from "@/lib/sms";
 import {
@@ -112,21 +113,29 @@ type UserRow = {
   avatar_url: string | null;
   bio: string | null;
   interests: string[];
+  looking_for: string | null;
   restricted_at: Date | null;
   created_at: Date;
 };
 
-const USER_COLUMNS = "user_id, phone, display_name, avatar_url, bio, interests, restricted_at, created_at";
+export const USER_COLUMNS =
+  "user_id, phone, display_name, avatar_url, bio, interests, looking_for, restricted_at, created_at";
 
-/** OpenAPI `Me`. */
-export function serializeMe(user: UserRow) {
+export type { UserRow };
+
+/**
+ * OpenAPI `Me`. An uploaded avatar is stored as a storage key and returned as
+ * a full URL on `origin` (see publicOrigin).
+ */
+export function serializeMe(user: UserRow, origin: string) {
   return {
     id: user.user_id,
     phone: user.phone,
     displayName: user.display_name,
-    avatarUrl: user.avatar_url,
+    avatarUrl: avatarUrl(origin, user.avatar_url),
     bio: user.bio,
     interests: user.interests,
+    lookingFor: user.looking_for,
     status: user.restricted_at ? "restricted" : "active",
     createdAt: user.created_at.toISOString(),
   };
@@ -163,6 +172,7 @@ export async function verifyOtp(input: {
   code: string;
   deviceId: string;
   displayName: string | null;
+  origin: string;
 }) {
   // A wrong code must still be counted, so the transaction returns the error
   // and it is thrown after COMMIT instead of rolling the counter back.
@@ -217,7 +227,7 @@ export async function verifyOtp(input: {
       user = rows[0];
     }
     const tokens = await startSession(client, user.user_id, input.deviceId);
-    return { result: { ...tokens, user: serializeMe(user), isNewAccount } };
+    return { result: { ...tokens, user: serializeMe(user, input.origin), isNewAccount } };
   });
 
   if ("error" in outcome) {
@@ -226,6 +236,101 @@ export async function verifyOtp(input: {
       : new ApiError(401, "OTP_INVALID", "Mã OTP không đúng.");
   }
   return outcome.result;
+}
+
+// ---------------------------------------------------------------------------
+// POST /auth/social (Google, Facebook)
+// ---------------------------------------------------------------------------
+
+const FALLBACK_DISPLAY_NAME = "Người dùng Flip";
+
+export type SocialProvider = "GOOGLE" | "FACEBOOK";
+
+/** An account verified with the provider. */
+export type SocialIdentity = {
+  provider: SocialProvider;
+  /** Stable account ID at the provider. */
+  subject: string;
+  /**
+   * Present only when the provider has verified it (Google). Always null for
+   * Facebook, which does not say whether the email is verified.
+   */
+  email: string | null;
+  name: string | null;
+};
+
+/** Uses the provider's profile name as the nickname, cut to the allowed length. */
+function nicknameFrom(name: string | null): string {
+  const chars = [...(name ?? "").trim()].slice(0, RULES.displayNameMaxChars);
+  const nickname = chars.join("").trim();
+  return [...nickname].length >= RULES.displayNameMinChars ? nickname : FALLBACK_DISPLAY_NAME;
+}
+
+/**
+ * Logs in with a verified Google or Facebook identity (UC-01, UC-15).
+ * - A provider account already linked opens its Flip account (200).
+ * - Otherwise a Flip account with the same verified email gets the provider
+ *   account linked, so no duplicate is created. Google only: a Facebook
+ *   identity carries no email, so it never links to an existing account.
+ * - Otherwise a new account is created (201). The nickname is `displayName`
+ *   when given, else the provider's profile name.
+ */
+export async function socialSignIn(input: {
+  identity: SocialIdentity;
+  deviceId: string;
+  displayName: string | null;
+  origin: string;
+}) {
+  const { identity } = input;
+  const { provider } = identity;
+  return withTransaction(async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `social:${provider}:${identity.subject}`,
+    ]);
+
+    const { rows: linked } = await client.query<UserRow>(
+      `SELECT ${USER_COLUMNS} FROM users
+        WHERE user_id = (SELECT user_id FROM social_accounts
+                          WHERE provider = $1 AND provider_user_id = $2)`,
+      [provider, identity.subject],
+    );
+    let user: UserRow | undefined = linked[0];
+    let isNewAccount = false;
+
+    if (!user) {
+      let emailFree = identity.email !== null;
+      if (identity.email) {
+        const { rows: sameEmail } = await client.query<UserRow & { has_provider: boolean }>(
+          `SELECT ${USER_COLUMNS},
+                  EXISTS (SELECT 1 FROM social_accounts s
+                           WHERE s.user_id = users.user_id AND s.provider = $2) AS has_provider
+             FROM users WHERE email = $1`,
+          [identity.email, provider],
+        );
+        if (sameEmail[0]) {
+          emailFree = false;
+          if (!sameEmail[0].has_provider) user = sameEmail[0];
+        }
+      }
+
+      if (!user) {
+        const { rows } = await client.query<UserRow>(
+          `INSERT INTO users (email, display_name) VALUES ($1, $2) RETURNING ${USER_COLUMNS}`,
+          [emailFree ? identity.email : null, input.displayName ?? nicknameFrom(identity.name)],
+        );
+        user = rows[0];
+        isNewAccount = true;
+      }
+
+      await client.query(
+        "INSERT INTO social_accounts (user_id, provider, provider_user_id) VALUES ($1, $2, $3)",
+        [user.user_id, provider, identity.subject],
+      );
+    }
+
+    const tokens = await startSession(client, user.user_id, input.deviceId);
+    return { ...tokens, user: serializeMe(user, input.origin), isNewAccount };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -298,10 +403,10 @@ export async function logout(refreshToken: string) {
 // GET /users/me
 // ---------------------------------------------------------------------------
 
-export async function getMe(userId: string) {
+export async function getMe(userId: string, origin: string) {
   const { rows } = await getDatabasePool().query<UserRow>(`SELECT ${USER_COLUMNS} FROM users WHERE user_id = $1`, [
     userId,
   ]);
   if (!rows[0]) throw new ApiError(401, "UNAUTHENTICATED", "Cần đăng nhập để tiếp tục.");
-  return serializeMe(rows[0]);
+  return serializeMe(rows[0], origin);
 }

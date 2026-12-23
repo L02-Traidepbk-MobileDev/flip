@@ -1,16 +1,12 @@
-import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Screen } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
 import { FlipHeader, SocialAuthMethods } from './AuthShared';
 import { authStyles } from './AuthShared.styles';
+import { useSocialAuth } from './useSocialAuth';
 
 export function LoginScreen({ navigation }: ScreenProps<'Login'>) {
-  const [notice, setNotice] = useState('');
-
-  function handleSelectProvider(provider: 'Google' | 'Facebook') {
-    setNotice(`Tính năng "Tiếp tục với ${provider}" chưa được hỗ trợ.`);
-  }
+  const social = useSocialAuth(navigation);
 
   return (
     <Screen full>
@@ -18,8 +14,9 @@ export function LoginScreen({ navigation }: ScreenProps<'Login'>) {
         <FlipHeader reserveSubtitleSpace title="Chào mừng bạn quay lại" />
 
         <SocialAuthMethods
-          notice={notice}
-          onSelectProvider={handleSelectProvider}
+          busyProvider={social.busyProvider}
+          notice={social.notice}
+          onSelectProvider={(provider) => void social.continueWith(provider)}
           onPressPhone={() => navigation.navigate('PhoneLogin')}
         />
 

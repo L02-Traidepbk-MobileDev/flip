@@ -1,24 +1,39 @@
+import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
 
+const BACKEND_PORT = 3000;
+
+/** Host name from "host:port" or a URL, unless it is the device itself. */
+function lanHost(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const host = new URL(value.includes('://') ? value : `http://${value}`).hostname;
+    return host && host !== 'localhost' && host !== '127.0.0.1' ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Backend address. EXPO_PUBLIC_API_URL wins when set. Otherwise, in
+ * development, the backend is assumed to run on the computer that serves
+ * Metro, so its LAN address is reused with port 3000. This works in Expo Go
+ * and in development builds, and follows network changes without config.
+ */
 function resolveDefaultBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (configured) {
     return configured.replace(/\/$/, '');
   }
   if (Platform.OS !== 'web') {
-    const scriptUrl = (NativeModules as { SourceCode?: { scriptURL?: string } })?.SourceCode?.scriptURL;
-    if (scriptUrl) {
-      try {
-        const host = new URL(scriptUrl).hostname;
-        if (host && host !== 'localhost' && host !== '127.0.0.1') {
-          return `http://${host}:3000`;
-        }
-      } catch {
-        // Ignore invalid Metro scriptURL and fall back to localhost.
-      }
+    const host =
+      lanHost(Constants.expoConfig?.hostUri) ??
+      lanHost((NativeModules as { SourceCode?: { scriptURL?: string } })?.SourceCode?.scriptURL);
+    if (host) {
+      return `http://${host}:${BACKEND_PORT}`;
     }
   }
-  return 'http://localhost:3000';
+  return `http://localhost:${BACKEND_PORT}`;
 }
 
 const baseUrl = resolveDefaultBaseUrl();
@@ -190,12 +205,26 @@ export class ApiError extends Error {
   status: number;
   code?: string;
   meta?: Record<string, unknown>;
+  /** For 422: which fields are invalid. */
+  details?: { field: string; issue: string }[];
 
-  constructor(message: string, status: number, code?: string, meta?: Record<string, unknown>) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    meta?: Record<string, unknown>,
+    details?: { field: string; issue: string }[],
+  ) {
     super(message);
     this.status = status;
     this.code = code;
     this.meta = meta;
+    this.details = details;
+  }
+
+  /** True when a 422 names this field. */
+  hasFieldError(field: string): boolean {
+    return this.details?.some((detail) => detail.field === field) ?? false;
   }
 }
 
@@ -284,7 +313,12 @@ export async function api<T>(
     return undefined as T;
   }
 
-  let result: { code?: string; message?: string; meta?: Record<string, unknown> } = {};
+  let result: {
+    code?: string;
+    message?: string;
+    meta?: Record<string, unknown>;
+    details?: { field: string; issue: string }[];
+  } = {};
   try {
     result = await response.json();
   } catch {
@@ -297,6 +331,7 @@ export async function api<T>(
       response.status,
       result.code,
       result.meta,
+      result.details,
     );
   }
   return result as T;
@@ -322,6 +357,22 @@ export async function verifyOtpApi(input: {
   return api<OtpVerifyResponse>('/api/v1/auth/otp/verify', undefined, input);
 }
 
+/** Logs in or registers with a Google ID token (201 when the account is new). */
+export async function googleAuthApi(input: {
+  idToken: string;
+  deviceId: string;
+}): Promise<OtpVerifyResponse> {
+  return api<OtpVerifyResponse>('/api/v1/auth/social', undefined, { provider: 'google', ...input });
+}
+
+/** Logs in or registers with a Facebook access token (201 when the account is new). */
+export async function facebookAuthApi(input: {
+  accessToken: string;
+  deviceId: string;
+}): Promise<OtpVerifyResponse> {
+  return api<OtpVerifyResponse>('/api/v1/auth/social', undefined, { provider: 'facebook', ...input });
+}
+
 export async function refreshSessionApi(refreshToken: string) {
   return api<{
     accessToken: string;
@@ -339,16 +390,115 @@ export async function getMeApi(token: string): Promise<MeProfile> {
   return api<MeProfile>('/api/v1/users/me', token);
 }
 
+export type ProfileUpdate = {
+  displayName?: string;
+  bio?: string | null;
+  interests?: string[];
+  lookingFor?: string | null;
+};
+
+/** Picked image to upload, as expo-image-picker returns it. */
+export type LocalPhoto = { uri: string; mimeType?: string; fileName?: string | null };
+
+/** Appends a local photo to a form, on native and on web. */
+async function appendPhoto(form: FormData, field: string, photo: LocalPhoto, defaultName: string) {
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(photo.uri)).blob();
+    form.append(field, blob, photo.fileName ?? defaultName);
+    return;
+  }
+  const source = photo.fileName ?? photo.uri;
+  const type =
+    photo.mimeType ||
+    (/\.png$/i.test(source) ? 'image/png' : /\.webp$/i.test(source) ? 'image/webp' : 'image/jpeg');
+  const extension = type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg';
+  const nativeFile = { uri: photo.uri, type, name: photo.fileName || `${defaultName}.${extension}` };
+  form.append(field, nativeFile as unknown as Blob);
+}
+
+/** PATCH /users/me. With `avatar` the request is multipart and uploads the photo too. */
 export async function updateMeApi(
   token: string,
-  input: {
-    displayName?: string;
-    bio?: string | null;
-    interests?: string[];
-    lookingFor?: string | null;
-  },
+  input: ProfileUpdate,
+  avatar?: LocalPhoto,
 ): Promise<MeProfile> {
-  return api<MeProfile>('/api/v1/users/me', token, input, { method: 'PATCH' });
+  if (!avatar) {
+    return api<MeProfile>('/api/v1/users/me', token, input, { method: 'PATCH' });
+  }
+  const form = new FormData();
+  if (input.displayName !== undefined) form.append('displayName', input.displayName);
+  // An empty string clears the field.
+  if (input.bio !== undefined) form.append('bio', input.bio ?? '');
+  if (input.lookingFor !== undefined) form.append('lookingFor', input.lookingFor ?? '');
+  if (input.interests !== undefined) form.append('interests', JSON.stringify(input.interests));
+  await appendPhoto(form, 'avatar', avatar, 'avatar');
+  return api<MeProfile>('/api/v1/users/me', token, form, { method: 'PATCH' });
+}
+
+// ---------------------------------------------------------------------------
+// Notifications (UC-10)
+// ---------------------------------------------------------------------------
+
+export type NotificationType = 'like' | 'match' | 'message' | 'new_moment' | 'moment_expired';
+
+export type AppNotification = {
+  id: string;
+  type: NotificationType;
+  text: string;
+  createdAt: string;
+  readAt: string | null;
+};
+
+export type NotificationPage = {
+  data: AppNotification[];
+  page: { limit: number; hasMore: boolean; nextCursor: string | null };
+  unreadCount?: number;
+};
+
+export type NotificationTarget =
+  | { kind: 'moment'; moment: DiscoveryCard }
+  | { kind: 'chat'; matchId: string }
+  | { kind: 'discovery' }
+  | { kind: 'expired_moment'; expiredMoment: MyMomentItem; canDiscover: boolean }
+  | { kind: 'post_prompt' };
+
+export type MatchSummary = NonNullable<ReactionResponse['match']>;
+
+/** GET /matches/{id}: an active Match I am part of (404 when it ended). */
+export async function getMatchApi(token: string, matchId: string): Promise<MatchSummary> {
+  return api<MatchSummary>(`/api/v1/matches/${encodeURIComponent(matchId)}`, token);
+}
+
+export async function getNotificationsApi(
+  token: string,
+  cursor?: string | null,
+): Promise<NotificationPage> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return api<NotificationPage>(`/api/v1/notifications${query}`, token);
+}
+
+/** Unread count for the badge. Asks for one item only; it also creates due "Moment expired" notifications. */
+export async function getUnreadNotificationCountApi(token: string): Promise<number> {
+  const page = await api<NotificationPage>('/api/v1/notifications?limit=1', token);
+  return page.unreadCount ?? 0;
+}
+
+/** Marks every unread notification read. */
+export async function markAllNotificationsReadApi(token: string): Promise<{ markedRead: number }> {
+  return api<{ markedRead: number }>('/api/v1/notifications/read-all', token, {});
+}
+
+/** Marks the notification read and returns where to go. */
+export async function openNotificationApi(
+  token: string,
+  notificationId: string,
+): Promise<NotificationTarget> {
+  return api<NotificationTarget>(
+    `/api/v1/notifications/${encodeURIComponent(notificationId)}/open`,
+    token,
+    undefined,
+    { method: 'POST' },
+  );
 }
 
 // ---------------------------------------------------------------------------
