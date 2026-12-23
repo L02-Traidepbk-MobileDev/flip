@@ -33,7 +33,7 @@ export async function signInWithFacebook(): Promise<FacebookSignInResult> {
   try {
     // Start clean so a stale token from another account is not reused.
     LoginManager.logOut();
-    const result = await LoginManager.logInWithPermissions(['public_profile', 'email']);
+    const result = await LoginManager.logInWithPermissions(['public_profile']);
     if (result.isCancelled) return { type: 'cancelled' };
 
     const token = await AccessToken.getCurrentAccessToken();

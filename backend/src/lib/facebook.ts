@@ -7,6 +7,10 @@ import { ApiError } from "@/lib/http";
  * valid and issued for this app (FACEBOOK_APP_ID), so a token from another
  * app cannot be replayed here. Then the profile is read with the token.
  *
+ * The email is not read: Facebook does not say whether it has been verified,
+ * so it cannot be used to link a Facebook account to an existing Flip account.
+ * The account is identified only by its app-scoped user ID.
+ *
  * Environment: FACEBOOK_APP_ID and FACEBOOK_APP_SECRET (App settings > Basic).
  */
 
@@ -14,8 +18,8 @@ const GRAPH = "https://graph.facebook.com/v21.0";
 const TIMEOUT_MS = 10_000;
 
 export type FacebookIdentity = {
+  /** App-scoped user ID: stable for this Facebook app only. */
   subject: string;
-  email: string | null;
   name: string | null;
 };
 
@@ -58,16 +62,14 @@ export async function verifyFacebookAccessToken(accessToken: string): Promise<Fa
   const info = debug.data;
   if (!info?.is_valid || info.app_id !== appId || !info.user_id) throw invalidToken();
 
-  const profile = await graphGet<{ id?: string; name?: string; email?: string }>("/me", {
-    fields: "id,name,email",
+  const profile = await graphGet<{ id?: string; name?: string }>("/me", {
+    fields: "id,name",
     access_token: accessToken,
   });
   if (profile.id !== info.user_id) throw invalidToken();
 
   return {
     subject: profile.id,
-    // Facebook only returns an email that the person has confirmed.
-    email: profile.email?.toLowerCase() ?? null,
     name: profile.name?.trim() || null,
   };
 }

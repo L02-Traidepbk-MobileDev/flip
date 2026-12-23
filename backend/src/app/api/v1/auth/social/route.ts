@@ -37,7 +37,7 @@ export const POST = route(async (request) => {
     identity = { provider: "GOOGLE", ...google };
   } else {
     const facebook = await verifyFacebookAccessToken(requiredString(body, "accessToken"));
-    identity = { provider: "FACEBOOK", ...facebook };
+    identity = { provider: "FACEBOOK", ...facebook, email: null };
   }
 
   const result = await socialSignIn({ identity, deviceId, displayName, origin: publicOrigin(request) });
