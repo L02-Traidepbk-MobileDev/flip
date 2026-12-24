@@ -1,7 +1,7 @@
-import { type ComponentProps, useCallback, useState } from 'react';
+import { type ComponentProps, useCallback, useMemo, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, SectionList, Text, View } from 'react-native';
 import type { ScreenProps } from '../../navigation/types';
 import {
   ApiError,
@@ -21,21 +21,38 @@ import { notificationsStyles } from './NotificationsScreen.styles';
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
 const APPEARANCE: Record<NotificationType, { title: string; icon: IoniconName; color: string; bg: string }> = {
-  like: { title: 'Có người thích Moment', icon: 'heart', color: colors.primary, bg: colors.primarySoft },
-  match: { title: 'Bạn có 1 Match mới', icon: 'people', color: colors.primary, bg: colors.primarySoft },
-  message: { title: 'Tin nhắn mới', icon: 'chatbubble-ellipses', color: colors.primary, bg: colors.primarySoft },
-  new_moment: { title: 'Moment mới gần bạn', icon: 'sparkles', color: colors.primary, bg: colors.primarySoft },
-  moment_expired: { title: 'Khoảnh khắc đã hết hạn', icon: 'time', color: colors.warning, bg: '#FDECD8' },
+  like: { title: 'Có người đã Like Moment của bạn', icon: 'heart-outline', color: colors.primary, bg: colors.primarySoft },
+  match: { title: 'Bạn có Match mới! 🎉', icon: 'heart', color: colors.primary, bg: colors.primarySoft },
+  message: { title: 'Bạn có tin nhắn mới', icon: 'chatbubble-ellipses-outline', color: colors.primary, bg: colors.primarySoft },
+  new_moment: { title: 'Moment mới gần bạn', icon: 'sparkles-outline', color: colors.primary, bg: colors.primarySoft },
+  moment_expired: { title: 'Moment của bạn đã hết hạn', icon: 'calendar-outline', color: colors.primary, bg: colors.primarySoft },
 };
 
-/** "vừa xong", "5p", "2g", "3 ngày" */
-function timeAgo(iso: string): string {
-  const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60000);
-  if (!Number.isFinite(minutes) || minutes < 1) return 'vừa xong';
-  if (minutes < 60) return `${minutes}p`;
+function startOfDayMs(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function getSectionKey(iso: string): 'today' | 'yesterday' | 'earlier' {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return 'today';
+  const todayStart = startOfDayMs(new Date());
+  const yesterdayStart = todayStart - 24 * 60 * 60 * 1000;
+  if (ts >= todayStart) return 'today';
+  if (ts >= yesterdayStart) return 'yesterday';
+  return 'earlier';
+}
+
+function formatNotificationTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return 'Vừa xong';
+  const bucket = getSectionKey(iso);
+  if (bucket === 'yesterday') return 'Hôm qua';
+  const minutes = Math.floor((Date.now() - ts) / 60000);
+  if (minutes < 1) return 'Vừa xong';
+  if (minutes < 60) return `${minutes} phút trước`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}g`;
-  return `${Math.floor(hours / 24)} ngày`;
+  if (hours < 24) return `${hours} giờ trước`;
+  return `${Math.floor(hours / 24)} ngày trước`;
 }
 
 export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>) {
@@ -98,7 +115,7 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
   }
 
   async function handleMarkAllRead() {
-    if (!token || markingAll) return;
+    if (!token || markingAll || !hasUnread) return;
     setMarkingAll(true);
     setNotice('');
     try {
@@ -117,7 +134,6 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
     if (!token || openingId) return;
     setOpeningId(item.id);
     setNotice('');
-    // The server marks it read even when the target is gone.
     setItems((prev) =>
       prev.map((n) => (n.id === item.id ? { ...n, readAt: n.readAt ?? new Date().toISOString() } : n)),
     );
@@ -133,6 +149,7 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
           navigation.navigate('Chat', {
             matchId: target.matchId,
             partnerName: match?.partner.displayName,
+            partnerAvatarUrl: match?.partner.avatarUrl,
           });
           break;
         }
@@ -157,6 +174,23 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
     }
   }
 
+  const sections = useMemo(() => {
+    const today: AppNotification[] = [];
+    const yesterday: AppNotification[] = [];
+    const earlier: AppNotification[] = [];
+    for (const item of items) {
+      const bucket = getSectionKey(item.createdAt);
+      if (bucket === 'today') today.push(item);
+      else if (bucket === 'yesterday') yesterday.push(item);
+      else earlier.push(item);
+    }
+    const list: { key: string; title: string; data: AppNotification[] }[] = [];
+    if (today.length > 0) list.push({ key: 'today', title: 'Hôm nay', data: today });
+    if (yesterday.length > 0) list.push({ key: 'yesterday', title: 'Hôm qua', data: yesterday });
+    if (earlier.length > 0) list.push({ key: 'earlier', title: 'Trước đó', data: earlier });
+    return list;
+  }, [items]);
+
   function renderItem({ item }: { item: AppNotification }) {
     const look = APPEARANCE[item.type] ?? APPEARANCE.like;
     const unread = !item.readAt;
@@ -168,7 +202,7 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
         onPress={() => void handleOpen(item)}
         style={({ pressed }) => [
           notificationsStyles.itemCard,
-          unread && notificationsStyles.itemCardHighlighted,
+          unread && notificationsStyles.itemCardUnread,
           pressed && checkInSharedStyles.pressed,
         ]}
       >
@@ -178,12 +212,13 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
         <View style={notificationsStyles.textGroup}>
           <Text style={notificationsStyles.itemTitle}>{look.title}</Text>
           <Text style={notificationsStyles.itemSubtitle}>{item.text}</Text>
+          <Text style={notificationsStyles.timeText}>{formatNotificationTime(item.createdAt)}</Text>
         </View>
         {openingId === item.id ? (
           <ActivityIndicator color={colors.primary} size="small" />
-        ) : (
-          <Text style={notificationsStyles.timeText}>{timeAgo(item.createdAt)}</Text>
-        )}
+        ) : unread ? (
+          <View style={notificationsStyles.unreadDot} />
+        ) : null}
       </Pressable>
     );
   }
@@ -194,27 +229,41 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
   else if (!loading) empty = 'Chưa có thông báo nào.';
 
   return (
-    <CheckInScaffold activeTab="notifications" title="Thông báo">
-      {hasUnread && (
-        <View style={notificationsStyles.toolbar}>
+    <CheckInScaffold
+      activeTab="notifications"
+      headerRightSlot={
+        <View style={notificationsStyles.headerActionsRow}>
           <Pressable
+            accessibilityLabel="Đánh dấu tất cả đã đọc"
             accessibilityRole="button"
-            disabled={markingAll}
+            disabled={markingAll || !hasUnread}
             onPress={() => void handleMarkAllRead()}
-            style={({ pressed }) => [notificationsStyles.markAllButton, pressed && checkInSharedStyles.pressed]}
+            style={({ pressed }) => [
+              notificationsStyles.headerActionCircle,
+              (!hasUnread || markingAll) && { opacity: 0.45 },
+              pressed && checkInSharedStyles.pressed,
+            ]}
           >
-            <Ionicons color={colors.primary} name="checkmark-done" size={16} />
-            <Text style={notificationsStyles.markAllText}>{markingAll ? 'Đang đánh dấu…' : 'Đọc tất cả'}</Text>
+            <Ionicons color={colors.text} name="checkbox-outline" size={18} />
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Làm mới thông báo"
+            accessibilityRole="button"
+            onPress={() => void loadFirstPage('refresh')}
+            style={({ pressed }) => [notificationsStyles.headerMoreBtn, pressed && checkInSharedStyles.pressed]}
+          >
+            <Ionicons color={colors.text} name="ellipsis-vertical" size={18} />
           </Pressable>
         </View>
-      )}
+      }
+      title="Thông báo"
+    >
       {!!notice && <Text style={notificationsStyles.notice}>{notice}</Text>}
       {loading && items.length === 0 ? (
         <ActivityIndicator color={colors.primary} style={notificationsStyles.loader} />
       ) : (
-        <FlatList
+        <SectionList
           contentContainerStyle={notificationsStyles.listContent}
-          data={items}
           keyExtractor={(item) => item.id}
           ListEmptyComponent={empty ? <Text style={notificationsStyles.emptyText}>{empty}</Text> : undefined}
           ListFooterComponent={
@@ -233,6 +282,18 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
             ) : undefined
           }
           renderItem={renderItem}
+          renderSectionHeader={({ section }) => (
+            <Text
+              style={[
+                notificationsStyles.sectionHeader,
+                sections[0]?.key === section.key && notificationsStyles.sectionHeaderFirst,
+              ]}
+            >
+              {section.title}
+            </Text>
+          )}
+          sections={sections}
+          stickySectionHeadersEnabled={false}
           style={notificationsStyles.list}
         />
       )}

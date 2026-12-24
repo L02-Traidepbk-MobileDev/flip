@@ -138,6 +138,7 @@ export function CheckInScaffold({
   headerRightSlot,
   onBack,
   onSelectTab,
+  hideBottomBar = false,
   children,
 }: {
   title?: string;
@@ -146,6 +147,7 @@ export function CheckInScaffold({
   headerRightSlot?: ReactNode;
   onBack?: () => void;
   onSelectTab?: (tab: 'check-in' | 'discovery' | 'chat' | 'notifications') => void;
+  hideBottomBar?: boolean;
   children: ReactNode;
 }) {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -215,12 +217,13 @@ export function CheckInScaffold({
 
       {!!tabNotice && <Text style={checkInSharedStyles.tabNotice}>{tabNotice}</Text>}
 
-      <View
-        style={[
-          checkInSharedStyles.bottomTabBarWrap,
-          { paddingBottom: Math.max(insets.bottom, 8) },
-        ]}
-      >
+      {!hideBottomBar && (
+        <View
+          style={[
+            checkInSharedStyles.bottomTabBarWrap,
+            { paddingBottom: Math.max(insets.bottom, 8) },
+          ]}
+        >
         <View style={checkInSharedStyles.bottomTabBar}>
           {TABS.map((tab) => {
             const active = tab.key === activeTab;
@@ -259,7 +262,8 @@ export function CheckInScaffold({
             );
           })}
         </View>
-      </View>
+        </View>
+      )}
     </SafeAreaView>
   );
 }

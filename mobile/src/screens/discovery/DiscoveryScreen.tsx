@@ -43,6 +43,12 @@ const BACKDROP_CARD_LAYERS: {
   { backgroundColor: '#FCE4EC', borderColor: '#F1BDD0', rotate: '2.5deg', translateX: 4, translateY: 9 },
 ];
 
+const SUGGESTED_CATEGORIES: { key: string; label: string; icon: 'cafe-outline' | 'book-outline' | 'business-outline' }[] = [
+  { key: 'cafe', label: 'Quán cà phê', icon: 'cafe-outline' },
+  { key: 'library', label: 'Thư viện', icon: 'book-outline' },
+  { key: 'campus', label: 'Trong trường', icon: 'business-outline' },
+];
+
 function formatRemainingTime(expiresAtIso?: string, fallback?: string): string {
   if (!expiresAtIso) return fallback ?? '';
   const diffMs = new Date(expiresAtIso).getTime() - Date.now();
@@ -59,7 +65,6 @@ function formatRemainingTime(expiresAtIso?: string, fallback?: string): string {
 export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Discovery'>) {
   const { session } = useSession();
   const venueName = route.params?.venueName ?? 'địa điểm hiện tại';
-  const remainingTimeParam = route.params?.remainingTime ?? '';
   const fromLikedNotification = route.params?.fromLikedNotification ?? false;
   const paramUnavailable = route.params?.unavailable ?? false;
   const focusMoment = route.params?.focusMoment;
@@ -173,7 +178,6 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   }, [fromLikedNotification, paramUnavailable]);
 
   const currentMoment = cards[currentIndex];
-  const remainingTime = formatRemainingTime(currentMoment?.expiresAt, remainingTimeParam);
   const remainingBehindCount = Math.max(0, cards.length - currentIndex - 1);
   const visibleBackdrops = BACKDROP_CARD_LAYERS.slice(
     0,
@@ -365,12 +369,6 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   return (
     <CheckInScaffold
       activeTab="discovery"
-      headerRightExtra={
-        <View style={discoveryStyles.timerRow}>
-          <Ionicons color={colors.primary} name="time-outline" size={13} />
-          <Text style={discoveryStyles.timerText}>{remainingTime}</Text>
-        </View>
-      }
       title="Khám phá"
     >
       <View style={discoveryStyles.content}>
@@ -383,22 +381,57 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
             </View>
           </View>
         ) : requiresCheckin ? (
-          <View style={discoveryStyles.deckArea}>
-            <View style={discoveryStyles.emptyCard}>
-              <View style={discoveryStyles.emptyIconCircle}>
-                <Ionicons color={colors.primary} name="location-outline" size={30} />
+          <View style={discoveryStyles.emptyStateWrap}>
+            <View style={discoveryStyles.emptyHero}>
+              <View style={discoveryStyles.photoIllusWrap}>
+                <View style={discoveryStyles.photoIllusAura} />
+                <View style={discoveryStyles.photoIllusBack} />
+                <View style={discoveryStyles.photoIllusFront}>
+                  <Ionicons color={colors.onPrimary} name="image-outline" size={28} />
+                </View>
+                <Ionicons
+                  color={colors.primary}
+                  name="sparkles"
+                  size={18}
+                  style={discoveryStyles.photoIllusSpark}
+                />
               </View>
-              <Text style={discoveryStyles.emptyTitle}>Cần Check-in để khám phá</Text>
-              <Text style={discoveryStyles.emptyBody}>{restrictionMessage}</Text>
-              <View style={discoveryStyles.emptyActions}>
-                <Button label="Check-in ngay" onPress={() => navigation.navigate('LocationVerification')} />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => navigation.navigate('CheckInHome')}
-                  style={({ pressed }) => [discoveryStyles.resetLink, pressed && checkInSharedStyles.pressed]}
-                >
-                  <Text style={discoveryStyles.resetLinkText}>Về Check-in</Text>
-                </Pressable>
+              <Text style={discoveryStyles.emptyTitle}>Chưa có Moment để khám phá</Text>
+              <Text style={discoveryStyles.emptyBody}>
+                {restrictionMessage ||
+                  'Hãy check-in tại một địa điểm gần bạn để chia sẻ Moment và khám phá những kết nối mới nhé!'}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('LocationVerification')}
+                style={({ pressed }) => [discoveryStyles.ctaPillBtn, pressed && checkInSharedStyles.pressed]}
+              >
+                <Ionicons color={colors.onPrimary} name="location" size={18} />
+                <Text style={discoveryStyles.ctaPillText}>Check-in ngay</Text>
+              </Pressable>
+            </View>
+
+            <View style={discoveryStyles.suggestCard}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('LocationVerification')}
+                style={discoveryStyles.suggestHeader}
+              >
+                <Text style={discoveryStyles.suggestTitle}>Gợi ý cho bạn</Text>
+                <Ionicons color={colors.text} name="chevron-forward" size={18} />
+              </Pressable>
+              <View style={discoveryStyles.suggestGrid}>
+                {SUGGESTED_CATEGORIES.map((cat) => (
+                  <Pressable
+                    key={cat.key}
+                    accessibilityRole="button"
+                    onPress={() => navigation.navigate('LocationVerification')}
+                    style={({ pressed }) => [discoveryStyles.suggestTile, pressed && checkInSharedStyles.pressed]}
+                  >
+                    <Ionicons color={colors.primary} name={cat.icon} size={20} />
+                    <Text style={discoveryStyles.suggestTileLabel}>{cat.label}</Text>
+                  </Pressable>
+                ))}
               </View>
             </View>
           </View>
@@ -536,26 +569,65 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
             </View>
           </>
         ) : (
-          <View style={discoveryStyles.deckArea}>
-            <View style={discoveryStyles.emptyCard}>
-              <View style={discoveryStyles.emptyIconCircle}>
-                <Ionicons color={colors.primary} name="albums-outline" size={30} />
+          <View style={discoveryStyles.emptyStateWrap}>
+            <View style={discoveryStyles.emptyHero}>
+              <View style={discoveryStyles.photoIllusWrap}>
+                <View style={discoveryStyles.photoIllusAura} />
+                <View style={discoveryStyles.photoIllusBack} />
+                <View style={discoveryStyles.photoIllusFront}>
+                  <Ionicons color={colors.onPrimary} name="image-outline" size={28} />
+                </View>
+                <Ionicons
+                  color={colors.primary}
+                  name="sparkles"
+                  size={18}
+                  style={discoveryStyles.photoIllusSpark}
+                />
               </View>
-              <Text style={discoveryStyles.emptyTitle}>Đã xem hết Moment gần đây</Text>
+              <Text style={discoveryStyles.emptyTitle}>Chưa có Moment để khám phá</Text>
               <Text style={discoveryStyles.emptyBody}>
                 {loadingMore
                   ? 'Đang tải thêm khoảnh khắc mới...'
-                  : `Hiện chưa có thêm khoảnh khắc mới tại ${activeVenueLabel}. Hãy quay lại sau hoặc đăng thêm Moment của bạn.`}
+                  : `Hãy check-in tại một địa điểm gần bạn để chia sẻ Moment và khám phá những kết nối mới nhé!`}
               </Text>
-              <View style={discoveryStyles.emptyActions}>
-                <Button label="Quay lại Check-in" onPress={() => navigation.navigate('CheckInHome')} />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={handleResetDeck}
-                  style={({ pressed }) => [discoveryStyles.resetLink, pressed && checkInSharedStyles.pressed]}
-                >
-                  <Text style={discoveryStyles.resetLinkText}>Tải lại thẻ bài</Text>
-                </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('LocationVerification')}
+                style={({ pressed }) => [discoveryStyles.ctaPillBtn, pressed && checkInSharedStyles.pressed]}
+              >
+                <Ionicons color={colors.onPrimary} name="location" size={18} />
+                <Text style={discoveryStyles.ctaPillText}>Check-in ngay</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleResetDeck}
+                style={({ pressed }) => [discoveryStyles.resetLink, pressed && checkInSharedStyles.pressed]}
+              >
+                <Text style={discoveryStyles.resetLinkText}>Tải lại thẻ bài</Text>
+              </Pressable>
+            </View>
+
+            <View style={discoveryStyles.suggestCard}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('LocationVerification')}
+                style={discoveryStyles.suggestHeader}
+              >
+                <Text style={discoveryStyles.suggestTitle}>Gợi ý cho bạn</Text>
+                <Ionicons color={colors.text} name="chevron-forward" size={18} />
+              </Pressable>
+              <View style={discoveryStyles.suggestGrid}>
+                {SUGGESTED_CATEGORIES.map((cat) => (
+                  <Pressable
+                    key={cat.key}
+                    accessibilityRole="button"
+                    onPress={() => navigation.navigate('LocationVerification')}
+                    style={({ pressed }) => [discoveryStyles.suggestTile, pressed && checkInSharedStyles.pressed]}
+                  >
+                    <Ionicons color={colors.primary} name={cat.icon} size={20} />
+                    <Text style={discoveryStyles.suggestTileLabel}>{cat.label}</Text>
+                  </Pressable>
+                ))}
               </View>
             </View>
           </View>

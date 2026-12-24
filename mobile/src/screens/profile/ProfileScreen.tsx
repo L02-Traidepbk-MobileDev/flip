@@ -177,7 +177,7 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
             </Text>
             {interests.length > 0 && (
               <Text numberOfLines={2} style={profileStyles.interestsLine}>
-                ✨ {interests.join(' · ')}
+                {interests.join(' · ')}
               </Text>
             )}
           </View>

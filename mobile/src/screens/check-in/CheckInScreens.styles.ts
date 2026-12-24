@@ -413,6 +413,38 @@ export const checkInScreenStyles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  cameraZoomBar: {
+    position: 'absolute',
+    bottom: 14,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(18, 14, 22, 0.56)',
+    borderRadius: radius.pill,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  cameraZoomPill: {
+    minWidth: 34,
+    height: 30,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  cameraZoomPillActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+  },
+  cameraZoomText: {
+    ...typography.label,
+    fontFamily: fonts.bold,
+    fontSize: 11.5,
+    color: 'rgba(255, 255, 255, 0.88)',
+  },
+  cameraZoomTextActive: {
+    color: '#1A1418',
+  },
   viewfinderHint: {
     alignItems: 'center',
     gap: spacing.sm,
@@ -499,6 +531,9 @@ export const checkInScreenStyles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.56)',
     textAlign: 'center',
   },
+  previewKeyboardWrap: {
+    flex: 1,
+  },
   previewBody: {
     flex: 1,
     paddingHorizontal: spacing.md,
@@ -506,6 +541,15 @@ export const checkInScreenStyles = StyleSheet.create({
     paddingBottom: spacing.md,
     justifyContent: 'center',
     gap: 14,
+  },
+  previewBodyCompact: {
+    justifyContent: 'flex-start',
+    paddingTop: 2,
+    paddingBottom: spacing.sm,
+    gap: 8,
+  },
+  previewCardCompact: {
+    maxHeight: 300,
   },
   previewVenuePill: {
     alignSelf: 'center',

@@ -46,7 +46,7 @@ export type RootStackParamList = {
     Notifications: undefined;
     Match: { partnerName?: string; matchId?: string; partnerAvatarUrl?: string | null } | undefined;
     ChatList: { removedId?: string; statusNotice?: string } | undefined;
-    Chat: { matchId: string; partnerName?: string; initial?: string };
+    Chat: { matchId: string; partnerName?: string; initial?: string; partnerAvatarUrl?: string | null };
     Profile: undefined;
     MyMoments: { momentId?: string } | undefined;
     EditProfile: undefined;

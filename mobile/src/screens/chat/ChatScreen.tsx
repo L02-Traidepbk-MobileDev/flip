@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ComponentRef } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { ProtectedImage } from '../../components/ProtectedImage';
 import type { ScreenProps } from '../../navigation/types';
 import {
   ApiError,
@@ -63,6 +64,9 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
   const matchId = route.params.matchId;
 
   const [partnerName, setPartnerName] = useState(route.params.partnerName ?? '');
+  const [partnerAvatarUrl, setPartnerAvatarUrl] = useState<string | null>(
+    route.params.partnerAvatarUrl ?? null,
+  );
   const initial = (route.params.initial ?? partnerName.charAt(0).toUpperCase()) || '?';
 
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
@@ -85,10 +89,15 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
       try {
         const [msgRes, matchRes] = await Promise.all([
           getMessagesApi(token, matchId, null, 50),
-          partnerName ? Promise.resolve(null) : getMatchApi(token, matchId).catch(() => null),
+          partnerName && partnerAvatarUrl !== null
+            ? Promise.resolve(null)
+            : getMatchApi(token, matchId).catch(() => null),
         ]);
         if (matchRes?.partner.displayName) {
           setPartnerName(matchRes.partner.displayName);
+        }
+        if (matchRes?.partner.avatarUrl) {
+          setPartnerAvatarUrl(matchRes.partner.avatarUrl);
         }
         setMessages([...msgRes.data].reverse());
       } catch (err) {
@@ -105,7 +114,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
         if (!silent) setLoading(false);
       }
     },
-    [matchId, partnerName, token],
+    [matchId, partnerAvatarUrl, partnerName, token],
   );
 
   useFocusEffect(
@@ -218,8 +227,17 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
               <Ionicons color={colors.primary} name="arrow-back" size={18} />
             </Pressable>
             <View style={chatStyles.chatHeaderAvatarWrap}>
-              <View style={chatStyles.chatHeaderAvatar}>
-                <Text style={chatStyles.chatHeaderAvatarText}>{initial}</Text>
+              <View style={[chatStyles.chatHeaderAvatar, { overflow: 'hidden' }]}>
+                {partnerAvatarUrl ? (
+                  <ProtectedImage
+                    resizeMode="cover"
+                    style={{ width: 38, height: 38, borderRadius: 19 }}
+                    token={token}
+                    uri={partnerAvatarUrl}
+                  />
+                ) : (
+                  <Text style={chatStyles.chatHeaderAvatarText}>{initial}</Text>
+                )}
               </View>
               <View style={chatStyles.onlineDot} />
             </View>
@@ -243,8 +261,17 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
         <ScrollView
           ref={scrollRef}
           contentContainerStyle={chatStyles.messagesContent}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
           style={chatStyles.messagesScroll}
         >
+          <Pressable
+            accessible={false}
+            onPress={() => {
+              if (Platform.OS !== 'web') Keyboard.dismiss();
+            }}
+            style={{ flexGrow: 1, gap: 16 }}
+          >
           <View style={chatStyles.dayDividerRow}>
             <View style={chatStyles.dayDividerLine} />
             <View style={chatStyles.dayPill}>
@@ -288,6 +315,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
             })
           )}
           {!!notice && <Text style={chatStyles.noticeBanner}>{notice}</Text>}
+          </Pressable>
         </ScrollView>
 
         {emojiOpen && (

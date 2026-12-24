@@ -1,6 +1,18 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { ActivityIndicator, Image, Linking, Pressable, StatusBar, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  Pressable,
+  StatusBar,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import type { ScreenProps } from '../../navigation/types';
 import {
   ApiError,
@@ -24,7 +36,19 @@ export function CreateMomentScreen({ route, navigation }: ScreenProps<'CreateMom
   const [error, setError] = useState('');
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [confirmVenueSwitch, setConfirmVenueSwitch] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const idempotencyKeyRef = useRef(createIdempotencyKey());
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardOpen(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   async function resolveFreshLocation(): Promise<LocationSnapshot | null> {
     if (
@@ -128,82 +152,106 @@ export function CreateMomentScreen({ route, navigation }: ScreenProps<'CreateMom
   }
 
   return (
-    <CheckInScaffold>
+    <CheckInScaffold hideBottomBar={keyboardOpen}>
       <StatusBar barStyle="dark-content" />
-      <View style={checkInScreenStyles.previewBody}>
-        <View style={checkInScreenStyles.previewVenuePill}>
-          <Ionicons color={colors.primary} name="location" size={14} />
-          <Text numberOfLines={1} style={checkInScreenStyles.previewVenueText}>
-            {venue.name}
-          </Text>
-        </View>
+      <KeyboardAvoidingView
+        behavior="padding"
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 56 : 0}
+        style={checkInScreenStyles.previewKeyboardWrap}
+      >
+        <Pressable
+          accessible={false}
+          onPress={() => {
+            if (Platform.OS !== 'web') Keyboard.dismiss();
+          }}
+          style={[
+            checkInScreenStyles.previewBody,
+            keyboardOpen && checkInScreenStyles.previewBodyCompact,
+          ]}
+        >
+          <View style={checkInScreenStyles.previewVenuePill}>
+            <Ionicons color={colors.primary} name="location" size={14} />
+            <Text numberOfLines={1} style={checkInScreenStyles.previewVenueText}>
+              {venue.name}
+            </Text>
+          </View>
 
-        <View style={checkInScreenStyles.previewCard}>
-          <Image
-            accessibilityLabel="Ảnh khoảnh khắc vừa chọn"
-            resizeMode="cover"
-            source={{ uri: photoUri }}
-            style={checkInScreenStyles.previewImage}
-          />
-          <View style={checkInScreenStyles.captionOverlayWrap}>
-            <View style={checkInScreenStyles.captionOverlay}>
-              <TextInput
-                accessibilityLabel="Mood hôm nay"
-                editable={!busy}
-                maxLength={50}
-                placeholder="Nhập mood của bạn hôm nay"
-                placeholderTextColor="rgba(255, 255, 255, 0.78)"
-                style={checkInScreenStyles.captionInput}
-                value={caption}
-                onChangeText={setCaption}
-              />
+          <View
+            style={[
+              checkInScreenStyles.previewCard,
+              keyboardOpen && checkInScreenStyles.previewCardCompact,
+            ]}
+          >
+            <Image
+              accessibilityLabel="Ảnh khoảnh khắc vừa chọn"
+              resizeMode="cover"
+              source={{ uri: photoUri }}
+              style={checkInScreenStyles.previewImage}
+            />
+            <View style={checkInScreenStyles.captionOverlayWrap}>
+              <View style={checkInScreenStyles.captionOverlay}>
+                <TextInput
+                  accessibilityLabel="Mood hôm nay"
+                  editable={!busy}
+                  maxLength={50}
+                  onSubmitEditing={() => Keyboard.dismiss()}
+                  placeholder="Nhập mood của bạn hôm nay"
+                  placeholderTextColor="rgba(255, 255, 255, 0.78)"
+                  returnKeyType="done"
+                  style={checkInScreenStyles.captionInput}
+                  value={caption}
+                  onChangeText={setCaption}
+                />
+              </View>
             </View>
           </View>
-        </View>
 
-        {!!error && (
-          <View style={checkInScreenStyles.locationAlertCard}>
-            <Text style={checkInScreenStyles.locationAlertText}>{error}</Text>
-            {permissionDenied && (
-              <View style={checkInScreenStyles.locationAlertActions}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void Linking.openSettings()}
-                  style={({ pressed }) => [checkInScreenStyles.inlineChipBtn, pressed && checkInSharedStyles.pressed]}
-                >
-                  <Text style={checkInScreenStyles.inlineChipText}>Mở Cài đặt</Text>
-                </Pressable>
-              </View>
-            )}
-          </View>
-        )}
+          {!!error && (
+            <View style={checkInScreenStyles.locationAlertCard}>
+              <Text style={checkInScreenStyles.locationAlertText}>{error}</Text>
+              {permissionDenied && (
+                <View style={checkInScreenStyles.locationAlertActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void Linking.openSettings()}
+                    style={({ pressed }) => [checkInScreenStyles.inlineChipBtn, pressed && checkInSharedStyles.pressed]}
+                  >
+                    <Text style={checkInScreenStyles.inlineChipText}>Mở Cài đặt</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          )}
 
-        <View style={checkInScreenStyles.previewActions}>
-          <Pressable
-            accessibilityLabel="Hủy và chọn lại ảnh"
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={() => navigation.goBack()}
-            style={({ pressed }) => [checkInScreenStyles.previewIconBtn, pressed && checkInSharedStyles.pressed]}
-          >
-            <Ionicons color={colors.text} name="close" size={24} />
-          </Pressable>
+          {!keyboardOpen && (
+            <View style={checkInScreenStyles.previewActions}>
+              <Pressable
+                accessibilityLabel="Hủy và chọn lại ảnh"
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => navigation.goBack()}
+                style={({ pressed }) => [checkInScreenStyles.previewIconBtn, pressed && checkInSharedStyles.pressed]}
+              >
+                <Ionicons color={colors.text} name="close" size={24} />
+              </Pressable>
 
-          <Pressable
-            accessibilityLabel="Đăng khoảnh khắc"
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={() => void handleSend()}
-            style={({ pressed }) => [checkInScreenStyles.sendIconBtn, pressed && checkInSharedStyles.pressed]}
-          >
-            {busy ? (
-              <ActivityIndicator color={colors.primary} size="small" />
-            ) : (
-              <Ionicons color={colors.primary} name="paper-plane-outline" size={22} />
-            )}
-          </Pressable>
-        </View>
-      </View>
+              <Pressable
+                accessibilityLabel="Đăng khoảnh khắc"
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => void handleSend()}
+                style={({ pressed }) => [checkInScreenStyles.sendIconBtn, pressed && checkInSharedStyles.pressed]}
+              >
+                {busy ? (
+                  <ActivityIndicator color={colors.primary} size="small" />
+                ) : (
+                  <Ionicons color={colors.primary} name="paper-plane-outline" size={22} />
+                )}
+              </Pressable>
+            </View>
+          )}
+        </Pressable>
+      </KeyboardAvoidingView>
     </CheckInScaffold>
   );
 }

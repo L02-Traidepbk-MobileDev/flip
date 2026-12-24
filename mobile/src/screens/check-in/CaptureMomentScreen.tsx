@@ -1,4 +1,4 @@
-import { type ComponentType, type RefObject, useEffect, useRef, useState } from 'react';
+import { type ComponentType, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import {
   CameraView,
@@ -9,7 +9,16 @@ import {
 } from 'expo-camera';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import { ActivityIndicator, Linking, Platform, Pressable, StatusBar, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Linking,
+  PanResponder,
+  Platform,
+  Pressable,
+  StatusBar,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { ScreenProps } from '../../navigation/types';
 import { colors } from '../../theme/tokens';
@@ -27,15 +36,74 @@ const LiveCameraView = CameraView as unknown as ComponentType<
   CameraViewProps & { ref?: RefObject<CameraHandle | null> }
 >;
 
+const ZOOM_PRESETS: { label: string; value: number }[] = [
+  { label: '1x', value: 0 },
+  { label: '2x', value: 0.15 },
+  { label: '3x', value: 0.35 },
+];
+
+const MAX_PINCH_ZOOM = 0.75;
+
+function clampZoom(value: number): number {
+  return Math.min(MAX_PINCH_ZOOM, Math.max(0, value));
+}
+
+function getTouchDistance(touches: readonly { pageX: number; pageY: number }[]): number {
+  if (touches.length < 2) return 0;
+  const dx = touches[0].pageX - touches[1].pageX;
+  const dy = touches[0].pageY - touches[1].pageY;
+  return Math.hypot(dx, dy);
+}
+
 export function CaptureMomentScreen({ route, navigation }: ScreenProps<'CaptureMoment'>) {
   const venue = route.params;
   const cameraRef = useRef<CameraHandle | null>(null);
   const [permission, requestPermission] = useCameraPermissions();
   const [facing, setFacing] = useState<CameraType>('back');
   const [flash, setFlash] = useState<FlashMode>('off');
+  const [zoom, setZoom] = useState(0);
   const [cameraReady, setCameraReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const zoomRef = useRef(0);
+  zoomRef.current = zoom;
+  const pinchStartDistanceRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef(0);
+
+  const pinchResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: (evt) => evt.nativeEvent.touches.length >= 2,
+        onMoveShouldSetPanResponder: (evt) => evt.nativeEvent.touches.length >= 2,
+        onPanResponderGrant: (evt) => {
+          const dist = getTouchDistance(evt.nativeEvent.touches);
+          if (dist > 0) {
+            pinchStartDistanceRef.current = dist;
+            pinchStartZoomRef.current = zoomRef.current;
+          }
+        },
+        onPanResponderMove: (evt) => {
+          const touches = evt.nativeEvent.touches;
+          if (touches.length < 2) return;
+          const dist = getTouchDistance(touches);
+          if (!pinchStartDistanceRef.current) {
+            pinchStartDistanceRef.current = dist;
+            pinchStartZoomRef.current = zoomRef.current;
+            return;
+          }
+          const delta = (dist - pinchStartDistanceRef.current) / 360;
+          setZoom(clampZoom(pinchStartZoomRef.current + delta));
+        },
+        onPanResponderRelease: () => {
+          pinchStartDistanceRef.current = null;
+        },
+        onPanResponderTerminate: () => {
+          pinchStartDistanceRef.current = null;
+        },
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (permission && !permission.granted && permission.canAskAgain) {
@@ -125,6 +193,7 @@ export function CaptureMomentScreen({ route, navigation }: ScreenProps<'CaptureM
 
   function toggleFacing() {
     setFacing((prev) => (prev === 'back' ? 'front' : 'back'));
+    setZoom(0);
   }
 
   function toggleFlash() {
@@ -172,22 +241,54 @@ export function CaptureMomentScreen({ route, navigation }: ScreenProps<'CaptureM
         </View>
 
         <View style={checkInScreenStyles.cameraBody}>
-          <View style={checkInScreenStyles.viewfinder}>
+          <View {...pinchResponder.panHandlers} style={checkInScreenStyles.viewfinder}>
             {!permission ? (
               <View style={checkInScreenStyles.viewfinderHint}>
                 <ActivityIndicator color={colors.primary} size="large" />
                 <Text style={checkInScreenStyles.viewfinderHintText}>Đang khởi tạo camera...</Text>
               </View>
             ) : permission.granted ? (
-              <LiveCameraView
-                ref={cameraRef}
-                facing={facing}
-                flash={flash}
-                mirror={false}
-                onCameraReady={() => setCameraReady(true)}
-                onMountError={() => setError('Không mở được camera trên thiết bị này.')}
-                style={checkInScreenStyles.cameraPreview}
-              />
+              <>
+                <LiveCameraView
+                  ref={cameraRef}
+                  facing={facing}
+                  flash={flash}
+                  mirror={false}
+                  onCameraReady={() => setCameraReady(true)}
+                  onMountError={() => setError('Không mở được camera trên thiết bị này.')}
+                  style={checkInScreenStyles.cameraPreview}
+                  zoom={zoom}
+                />
+                {Platform.OS !== 'web' && (
+                  <View style={checkInScreenStyles.cameraZoomBar}>
+                    {ZOOM_PRESETS.map((preset) => {
+                      const active = Math.abs(zoom - preset.value) < 0.04;
+                      return (
+                        <Pressable
+                          key={preset.label}
+                          accessibilityLabel={`Zoom ${preset.label}`}
+                          accessibilityRole="button"
+                          onPress={() => setZoom(preset.value)}
+                          style={({ pressed }) => [
+                            checkInScreenStyles.cameraZoomPill,
+                            active && checkInScreenStyles.cameraZoomPillActive,
+                            pressed && checkInSharedStyles.pressed,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              checkInScreenStyles.cameraZoomText,
+                              active && checkInScreenStyles.cameraZoomTextActive,
+                            ]}
+                          >
+                            {preset.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+              </>
             ) : (
               <View style={checkInScreenStyles.viewfinderHint}>
                 <Ionicons color="rgba(255, 255, 255, 0.72)" name="camera-outline" size={38} />

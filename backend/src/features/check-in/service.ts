@@ -6,6 +6,7 @@ import { distanceMeters, sqlDistanceMeters } from "@/lib/geo";
 import { ApiError, notFound, validationError } from "@/lib/http";
 import type { CheckinRow, MomentRow } from "./serializers";
 import { serializeCheckin } from "./serializers";
+import { syncNearbyOsmVenues } from "./osmDiscovery";
 
 /*
  * Check-in rules (docs/Use_Case_Scenarios.md 5.1.A):
@@ -108,7 +109,7 @@ export type VenueSuggestionRow = {
   distance: number;
 };
 
-export async function listNearbyVenues(params: {
+async function queryNearbyVenuesFromDb(params: {
   latitude: number;
   longitude: number;
   query: string | null;
@@ -135,6 +136,29 @@ export async function listNearbyVenues(params: {
      LIMIT $${values.length - 1} OFFSET $${values.length}`,
     values,
   );
+  return rows;
+}
+
+export async function listNearbyVenues(params: {
+  latitude: number;
+  longitude: number;
+  query: string | null;
+  limit: number;
+  offset: number;
+}) {
+  const rows = await queryNearbyVenuesFromDb(params);
+  if (rows.length > 0 || params.query || params.offset > 0) {
+    return rows;
+  }
+
+  const inserted = await syncNearbyOsmVenues(
+    params.latitude,
+    params.longitude,
+    RULES.geofenceMaxMeters,
+  );
+  if (inserted > 0) {
+    return queryNearbyVenuesFromDb(params);
+  }
   return rows;
 }
 
