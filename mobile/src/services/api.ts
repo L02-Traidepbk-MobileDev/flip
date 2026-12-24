@@ -43,7 +43,18 @@ export function getApiBaseUrl(): string {
 }
 
 export function resolveApiUrl(pathOrUrl: string): string {
+  if (/^(file:|content:|data:|blob:|ph:|assets-library:)/i.test(pathOrUrl)) {
+    return pathOrUrl;
+  }
   if (/^https?:\/\//i.test(pathOrUrl)) {
+    if (Platform.OS !== 'web' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(pathOrUrl)) {
+      try {
+        const parsed = new URL(pathOrUrl);
+        return `${baseUrl}${parsed.pathname}${parsed.search}`;
+      } catch {
+        return pathOrUrl;
+      }
+    }
     return pathOrUrl;
   }
   const normalized = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`;
@@ -232,7 +243,11 @@ export function createIdempotencyKey(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
   }
-  return `flip-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
 let cachedDeviceId: string | null = null;
@@ -291,9 +306,10 @@ export async function api<T>(
   let response: Response;
   try {
     response = await sendRequest(token);
-  } catch {
+  } catch (err) {
+    const detail = __DEV__ && err instanceof Error && err.message ? ` (${err.message})` : '';
     throw new Error(
-      `Không kết nối được máy chủ (${baseUrl}). Hãy chắc chắn backend đang chạy và cùng Wi-Fi.`,
+      `Không kết nối được máy chủ (${baseUrl}). Hãy chắc chắn backend đang chạy và cùng Wi-Fi.${detail}`,
     );
   }
 
@@ -400,20 +416,29 @@ export type ProfileUpdate = {
 /** Picked image to upload, as expo-image-picker returns it. */
 export type LocalPhoto = { uri: string; mimeType?: string; fileName?: string | null };
 
-/** Appends a local photo to a form, on native and on web. */
+/** Appends a local photo to a FormData, compatible with web and Expo 58 native fetch. */
 async function appendPhoto(form: FormData, field: string, photo: LocalPhoto, defaultName: string) {
-  if (Platform.OS === 'web') {
-    const blob = await (await fetch(photo.uri)).blob();
-    form.append(field, blob, photo.fileName ?? defaultName);
-    return;
-  }
   const source = photo.fileName ?? photo.uri;
   const type =
     photo.mimeType ||
     (/\.png$/i.test(source) ? 'image/png' : /\.webp$/i.test(source) ? 'image/webp' : 'image/jpeg');
   const extension = type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg';
-  const nativeFile = { uri: photo.uri, type, name: photo.fileName || `${defaultName}.${extension}` };
-  form.append(field, nativeFile as unknown as Blob);
+  const name = photo.fileName || `${defaultName}.${extension}`;
+
+  const res = await fetch(photo.uri);
+  if (Platform.OS === 'web') {
+    const blob = await res.blob();
+    form.append(field, blob, name);
+    return;
+  }
+
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const filePart = {
+    name,
+    type,
+    bytes: async () => bytes,
+  };
+  form.append(field, filePart as unknown as Blob);
 }
 
 /** PATCH /users/me. With `avatar` the request is multipart and uploads the photo too. */
@@ -427,12 +452,13 @@ export async function updateMeApi(
   }
   const form = new FormData();
   if (input.displayName !== undefined) form.append('displayName', input.displayName);
-  // An empty string clears the field.
-  if (input.bio !== undefined) form.append('bio', input.bio ?? '');
-  if (input.lookingFor !== undefined) form.append('lookingFor', input.lookingFor ?? '');
+  // iOS RCTNetworking rejects empty-string FormData parts ("Unsupported FormDataPart implementation").
+  // Send a single space to clear optional fields; the backend trims it to null.
+  if (input.bio !== undefined) form.append('bio', input.bio?.trim() || ' ');
+  if (input.lookingFor !== undefined) form.append('lookingFor', input.lookingFor?.trim() || ' ');
   if (input.interests !== undefined) form.append('interests', JSON.stringify(input.interests));
   await appendPhoto(form, 'avatar', avatar, 'avatar');
-  return api<MeProfile>('/api/v1/users/me', token, form, { method: 'PATCH' });
+  return api<MeProfile>('/api/v1/users/me', token, form, { method: 'POST' });
 }
 
 // ---------------------------------------------------------------------------
@@ -464,9 +490,117 @@ export type NotificationTarget =
 
 export type MatchSummary = NonNullable<ReactionResponse['match']>;
 
+export type MatchPage = {
+  data: MatchSummary[];
+  page: { limit: number; hasMore: boolean; nextCursor: string | null };
+};
+
+export type ChatMessageItem = {
+  id: string;
+  matchId: string;
+  senderId: string;
+  content: string;
+  createdAt: string;
+};
+
+export type MessagePage = {
+  data: ChatMessageItem[];
+  page: { limit: number; hasMore: boolean; nextCursor: string | null };
+};
+
+export type ChatReportReason = 'harassment' | 'inappropriate' | 'fake_or_spam';
+export type MomentReportReason = 'inappropriate' | 'harassment' | 'spam';
+
+/** GET /matches: active Matches ordered by latest activity. */
+export async function getMatchesApi(
+  token: string,
+  cursor?: string | null,
+  limit?: number,
+): Promise<MatchPage> {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  if (limit) params.set('limit', String(limit));
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return api<MatchPage>(`/api/v1/matches${query}`, token);
+}
+
 /** GET /matches/{id}: an active Match I am part of (404 when it ended). */
 export async function getMatchApi(token: string, matchId: string): Promise<MatchSummary> {
   return api<MatchSummary>(`/api/v1/matches/${encodeURIComponent(matchId)}`, token);
+}
+
+/** DELETE /matches/{id}: unmatch / end Match for both participants. */
+export async function unmatchApi(token: string, matchId: string): Promise<void> {
+  await api<void>(`/api/v1/matches/${encodeURIComponent(matchId)}`, token, undefined, {
+    method: 'DELETE',
+  });
+}
+
+/** GET /matches/{id}/messages: messages ordered newest first. */
+export async function getMessagesApi(
+  token: string,
+  matchId: string,
+  cursor?: string | null,
+  limit?: number,
+): Promise<MessagePage> {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  if (limit) params.set('limit', String(limit));
+  const query = params.toString() ? `?${params.toString()}` : '';
+  return api<MessagePage>(`/api/v1/matches/${encodeURIComponent(matchId)}/messages${query}`, token);
+}
+
+/** POST /matches/{id}/messages: send a chat message (UUID Idempotency-Key required). */
+export async function sendMessageApi(
+  token: string,
+  matchId: string,
+  content: string,
+  idempotencyKey = createIdempotencyKey(),
+): Promise<ChatMessageItem> {
+  return api<ChatMessageItem>(
+    `/api/v1/matches/${encodeURIComponent(matchId)}/messages`,
+    token,
+    { content },
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    },
+  );
+}
+
+/** POST /matches/{id}/reports: report a user in Chat (UC-12). */
+export async function reportMatchUserApi(
+  token: string,
+  matchId: string,
+  reason: ChatReportReason = 'harassment',
+  idempotencyKey = createIdempotencyKey(),
+): Promise<void> {
+  await api<unknown>(
+    `/api/v1/matches/${encodeURIComponent(matchId)}/reports`,
+    token,
+    { reason },
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    },
+  );
+}
+
+/** POST /blocks: block a user identified through a Match (UC-13). */
+export async function blockUserApi(
+  token: string,
+  matchId: string,
+  idempotencyKey = createIdempotencyKey(),
+): Promise<void> {
+  await api<unknown>(
+    '/api/v1/blocks',
+    token,
+    { matchId },
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    },
+  );
 }
 
 export async function getNotificationsApi(
@@ -571,26 +705,7 @@ export async function createMomentRequest(
     form.append('confirmVenueSwitch', 'true');
   }
 
-  if (Platform.OS === 'web') {
-    const blob = await (await fetch(params.photo.uri)).blob();
-    form.append('photo', blob, params.photo.fileName ?? 'moment.jpg');
-  } else {
-    const inferredType =
-      params.photo.mimeType ||
-      (/\.png$/i.test(params.photo.fileName ?? params.photo.uri)
-        ? 'image/png'
-        : /\.webp$/i.test(params.photo.fileName ?? params.photo.uri)
-          ? 'image/webp'
-          : 'image/jpeg');
-    const extension =
-      inferredType === 'image/png' ? 'png' : inferredType === 'image/webp' ? 'webp' : 'jpg';
-    const nativeFile = {
-      uri: params.photo.uri,
-      type: inferredType,
-      name: params.photo.fileName || `moment.${extension}`,
-    };
-    form.append('photo', nativeFile as unknown as Blob);
-  }
+  await appendPhoto(form, 'photo', params.photo, 'moment');
 
   return api<CreateMomentResponse>('/api/v1/moments', token, form, {
     method: 'POST',
@@ -627,6 +742,24 @@ export async function reactToMomentApi(
     {
       method: 'POST',
       headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    },
+  );
+}
+
+/** POST /moments/{id}/reports: report a Moment in Discovery (UC-08). */
+export async function reportMomentApi(
+  token: string,
+  momentId: string,
+  reason: MomentReportReason = 'inappropriate',
+  idempotencyKey = createIdempotencyKey(),
+): Promise<void> {
+  await api<unknown>(
+    `/api/v1/moments/${encodeURIComponent(momentId)}/reports`,
+    token,
+    { reason },
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
     },
   );
 }

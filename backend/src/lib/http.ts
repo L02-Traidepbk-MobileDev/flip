@@ -149,7 +149,18 @@ export function decodeCursor<T>(raw: string | null, isValid: (v: unknown) => v i
  * gets LAN URLs.
  */
 export function publicOrigin(request: NextRequest): string {
-  return (process.env.PUBLIC_BASE_URL ?? request.nextUrl.origin).replace(/\/+$/, "");
+  if (process.env.PUBLIC_BASE_URL) {
+    return process.env.PUBLIC_BASE_URL.replace(/\/+$/, "");
+  }
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  if (host) {
+    const proto =
+      request.headers.get("x-forwarded-proto") ??
+      request.nextUrl.protocol.replace(/:$/, "") ??
+      "http";
+    return `${proto}://${host}`.replace(/\/+$/, "");
+  }
+  return request.nextUrl.origin.replace(/\/+$/, "");
 }
 
 /** Reads a JSON object body, or throws 422. */

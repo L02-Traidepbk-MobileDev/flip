@@ -1,46 +1,44 @@
 import { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ProtectedImage } from '../../components/ProtectedImage';
-import { Button } from '../../components/ui';
+import { UserAvatar } from '../../components/UserAvatar';
 import type { ScreenProps } from '../../navigation/types';
 import { ApiError, type LocalPhoto, updateMeApi } from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
 import { profileStyles } from './ProfileScreens.styles';
 
-const FALLBACK_AVATAR = require('../../../assets/auth/step3.png');
 const PRESET_INTERESTS = ['Cà phê', 'Nhạc live', 'Du lịch', 'Ảnh film', 'Mèo', 'Chạy bộ'];
 const MAX_INTERESTS = 5;
+const MAX_NAME_CHARS = 30;
+const MAX_BIO_CHARS = 160;
+const MAX_LOOKING_FOR_CHARS = 160;
 
 export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
   const { session, setSession } = useSession();
   const currentUser = session?.user;
-  // Sample values only for the preview without a signed-in account; a real
-  // profile starts from what is saved, so saving never stores sample text.
-  const preview = !currentUser;
 
   const [avatarUri, setAvatarUri] = useState<string | null>(currentUser?.avatarUrl ?? null);
   /** Set when a new photo was picked; uploaded on save. */
   const [pickedAvatar, setPickedAvatar] = useState<LocalPhoto | null>(null);
   const [displayName, setDisplayName] = useState(
-    currentUser?.displayName ?? session?.account ?? 'I luv BK',
+    currentUser?.displayName ?? session?.account ?? '',
   );
-  const [bio, setBio] = useState(
-    preview
-      ? 'Thích cà phê chậm, nhạc lofi và đi bộ chiều mưa. Tìm người cùng vibe check-in.'
-      : (currentUser.bio ?? ''),
-  );
-  const [interests, setInterests] = useState<string[]>(
-    preview ? ['Cà phê', 'Nhạc live', 'Du lịch'] : currentUser.interests,
-  );
-  const [lookingFor, setLookingFor] = useState(
-    preview
-      ? 'Người gần đây, nói chuyện thật, hẹn cà phê lần đầu'
-      : (currentUser.lookingFor ?? ''),
-  );
+  const [bio, setBio] = useState(currentUser?.bio ?? '');
+  const [interests, setInterests] = useState<string[]>(currentUser?.interests ?? []);
+  const [lookingFor, setLookingFor] = useState(currentUser?.lookingFor ?? '');
   const [addingTag, setAddingTag] = useState(false);
   const [customTag, setCustomTag] = useState('');
   const [saving, setSaving] = useState(false);
@@ -49,15 +47,26 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
   const allInterestOptions = Array.from(new Set([...PRESET_INTERESTS, ...interests]));
 
   async function handlePickAvatar() {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.75,
-    });
-    const asset = result.canceled ? null : result.assets[0];
-    if (asset?.uri) {
-      setAvatarUri(asset.uri);
-      setPickedAvatar({ uri: asset.uri, mimeType: asset.mimeType, fileName: asset.fileName });
+    setErrorText('');
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setErrorText('Cần cấp quyền truy cập thư viện ảnh để đổi ảnh đại diện.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.75,
+      });
+      const asset = result.canceled ? null : result.assets[0];
+      if (asset?.uri) {
+        setAvatarUri(asset.uri);
+        setPickedAvatar({ uri: asset.uri, mimeType: asset.mimeType, fileName: asset.fileName });
+      }
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : 'Không mở được thư viện ảnh.');
     }
   }
 
@@ -95,9 +104,10 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
 
   async function handleSave() {
     if (saving) return;
+    if (Platform.OS !== 'web') Keyboard.dismiss();
     const trimmedName = displayName.trim();
-    if ([...trimmedName].length < 2 || [...trimmedName].length > 30) {
-      setErrorText('Biệt danh phải dài từ 2 đến 30 ký tự.');
+    if ([...trimmedName].length < 2 || [...trimmedName].length > MAX_NAME_CHARS) {
+      setErrorText(`Biệt danh phải dài từ 2 đến ${MAX_NAME_CHARS} ký tự.`);
       return;
     }
 
@@ -117,217 +127,227 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
         );
         setSession({ ...session, account: updated.displayName, user: updated });
       } else {
-        setSession({
-          token: session?.token ?? '',
-          refreshToken: session?.refreshToken,
-          account: trimmedName,
-          user: {
-            id: currentUser?.id ?? 'demo-user',
-            phone: currentUser?.phone ?? null,
-            displayName: trimmedName,
-            avatarUrl: avatarUri,
-            bio: bio.trim() || null,
-            interests,
-            lookingFor: lookingFor.trim() || null,
-            status: currentUser?.status ?? 'active',
-            createdAt: currentUser?.createdAt ?? new Date().toISOString(),
-          },
-        });
+        setErrorText('Cần đăng nhập để lưu hồ sơ.');
+        return;
       }
       navigation.goBack();
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorText(err.message);
-      } else if (session?.token) {
-        // Signed in but the server is unreachable: nothing was saved.
-        setErrorText(err instanceof Error ? err.message : 'Không lưu được hồ sơ. Vui lòng thử lại.');
       } else {
-        setSession({
-          token: session?.token ?? '',
-          refreshToken: session?.refreshToken,
-          account: trimmedName,
-          user: {
-            id: currentUser?.id ?? 'demo-user',
-            phone: currentUser?.phone ?? null,
-            displayName: trimmedName,
-            avatarUrl: avatarUri,
-            bio: bio.trim() || null,
-            interests,
-            lookingFor: lookingFor.trim() || null,
-            status: currentUser?.status ?? 'active',
-            createdAt: currentUser?.createdAt ?? new Date().toISOString(),
-          },
-        });
-        navigation.goBack();
+        setErrorText(err instanceof Error ? err.message : 'Không lưu được hồ sơ. Vui lòng thử lại.');
       }
     } finally {
       setSaving(false);
     }
   }
 
+  function handleDeleteAccount() {
+    if (Platform.OS === 'web') {
+      setErrorText('Tính năng xóa tài khoản đang được hoàn thiện.');
+      return;
+    }
+    Alert.alert(
+      'Xóa tài khoản',
+      'Tính năng xóa tài khoản vĩnh viễn đang được hoàn thiện. Bạn có thể đăng xuất tại màn hình Hồ sơ.',
+      [{ text: 'Đóng', style: 'cancel' }],
+    );
+  }
+
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={profileStyles.editShell}>
       <KeyboardAvoidingView behavior="padding" style={profileStyles.editWrap}>
         <View style={profileStyles.editHeader}>
+          <View style={profileStyles.editHeaderLeft}>
+            <Pressable
+              accessibilityLabel="Quay lại"
+              accessibilityRole="button"
+              onPress={() => navigation.goBack()}
+              style={({ pressed }) => [profileStyles.editBackBtn, pressed && profileStyles.pressed]}
+            >
+              <Ionicons color={colors.text} name="arrow-back" size={20} />
+            </Pressable>
+            <Text style={profileStyles.editHeaderTitle}>Chỉnh sửa hồ sơ</Text>
+          </View>
+
           <Pressable
-            accessibilityLabel="Quay lại"
             accessibilityRole="button"
-            onPress={() => navigation.goBack()}
-            style={({ pressed }) => [profileStyles.editBackBtn, pressed && profileStyles.pressed]}
+            disabled={saving}
+            onPress={() => void handleSave()}
+            style={({ pressed }) => [
+              profileStyles.editSaveBtn,
+              (pressed || saving) && profileStyles.pressed,
+            ]}
           >
-            <Ionicons color={colors.text} name="arrow-back" size={20} />
+            <Text style={profileStyles.editSaveText}>{saving ? 'Đang lưu...' : 'Lưu'}</Text>
           </Pressable>
-          <Text style={profileStyles.editHeaderTitle}>Chỉnh sửa hồ sơ</Text>
         </View>
 
         <ScrollView
           contentContainerStyle={profileStyles.editScrollContent}
+          keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={profileStyles.avatarPickerSection}>
-            <View style={profileStyles.avatarPickerRing}>
-              <ProtectedImage
-                fallbackSource={FALLBACK_AVATAR}
-                resizeMode="cover"
-                style={profileStyles.avatarImage}
-                token={session?.token}
-                uri={avatarUri}
-              />
+          <Pressable
+            accessible={false}
+            onPress={() => {
+              if (Platform.OS !== 'web') Keyboard.dismiss();
+            }}
+            style={{ gap: 16 }}
+          >
+            <View style={profileStyles.avatarPickerSection}>
+              <Pressable
+                accessibilityLabel="Đổi ảnh đại diện"
+                accessibilityRole="button"
+                onPress={() => void handlePickAvatar()}
+                style={({ pressed }) => [profileStyles.avatarPickerBox, pressed && profileStyles.pressed]}
+              >
+                <View style={profileStyles.avatarPickerRing}>
+                  <UserAvatar
+                    name={displayName || session?.account}
+                    size={92}
+                    token={session?.token}
+                    uri={avatarUri}
+                  />
+                </View>
+                <View style={profileStyles.avatarEditBadge}>
+                  <Ionicons color={colors.onPrimary} name="pencil" size={13} />
+                </View>
+              </Pressable>
             </View>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void handlePickAvatar()}
-              style={({ pressed }) => [pressed && profileStyles.pressed]}
-            >
-              <Text style={profileStyles.changeAvatarText}>Đổi ảnh đại diện</Text>
-            </Pressable>
-          </View>
 
-          <View style={profileStyles.fieldBlock}>
-            <Text style={profileStyles.fieldLabel}>Biệt danh</Text>
-            <TextInput
-              editable={!saving}
-              maxLength={30}
-              onChangeText={setDisplayName}
-              placeholder="Nhập biệt danh (2–30 ký tự)"
-              placeholderTextColor={colors.muted}
-              style={profileStyles.fieldInput}
-              value={displayName}
-            />
-          </View>
+            <View style={profileStyles.fieldBlock}>
+              <Text style={profileStyles.fieldLabel}>
+                Biệt danh <Text style={profileStyles.fieldLabelRequired}>*</Text>
+              </Text>
+              <TextInput
+                editable={!saving}
+                maxLength={MAX_NAME_CHARS}
+                onChangeText={setDisplayName}
+                placeholder={`Nhập biệt danh (2–${MAX_NAME_CHARS} ký tự)`}
+                placeholderTextColor={colors.muted}
+                style={profileStyles.fieldInput}
+                value={displayName}
+              />
+              <Text style={profileStyles.charCounter}>
+                {[...displayName].length}/{MAX_NAME_CHARS}
+              </Text>
+            </View>
 
-          <View style={profileStyles.fieldBlock}>
-            <Text style={profileStyles.fieldLabel}>Giới thiệu bản thân</Text>
-            <TextInput
-              editable={!saving}
-              maxLength={160}
-              multiline
-              onChangeText={setBio}
-              placeholder="Viết vài dòng về bạn..."
-              placeholderTextColor={colors.muted}
-              style={[profileStyles.fieldInput, profileStyles.fieldMultiline]}
-              value={bio}
-            />
-          </View>
+            <View style={profileStyles.fieldBlock}>
+              <Text style={profileStyles.fieldLabel}>Giới thiệu bản thân</Text>
+              <TextInput
+                editable={!saving}
+                maxLength={MAX_BIO_CHARS}
+                multiline
+                onChangeText={setBio}
+                placeholder="Viết vài dòng về bạn..."
+                placeholderTextColor={colors.muted}
+                style={[profileStyles.fieldInput, profileStyles.fieldMultiline]}
+                value={bio}
+              />
+              <Text style={profileStyles.charCounter}>
+                {[...bio].length}/{MAX_BIO_CHARS}
+              </Text>
+            </View>
 
-          <View style={profileStyles.fieldBlock}>
-            <Text style={profileStyles.fieldLabel}>Sở thích</Text>
-            <View style={profileStyles.chipsWrap}>
-              {allInterestOptions.map((tag) => {
-                const selected = interests.includes(tag);
-                return (
+            <View style={profileStyles.fieldBlock}>
+              <Text style={profileStyles.fieldLabel}>Sở thích (tối đa {MAX_INTERESTS})</Text>
+              <View style={profileStyles.chipsWrap}>
+                {allInterestOptions.map((tag) => {
+                  const selected = interests.includes(tag);
+                  return (
+                    <Pressable
+                      key={tag}
+                      accessibilityRole="button"
+                      onPress={() => toggleInterest(tag)}
+                      style={({ pressed }) => [
+                        profileStyles.chip,
+                        profileStyles.chipRow,
+                        selected && profileStyles.chipSelected,
+                        pressed && profileStyles.pressed,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          profileStyles.chipText,
+                          selected && profileStyles.chipTextSelected,
+                        ]}
+                      >
+                        {tag}
+                      </Text>
+                      {selected && <Ionicons color={colors.primary} name="close" size={13} />}
+                    </Pressable>
+                  );
+                })}
+
+                {interests.length < MAX_INTERESTS && (
                   <Pressable
-                    key={tag}
                     accessibilityRole="button"
-                    onPress={() => toggleInterest(tag)}
+                    onPress={() => setAddingTag((prev) => !prev)}
                     style={({ pressed }) => [
                       profileStyles.chip,
-                      selected && profileStyles.chipSelected,
+                      profileStyles.chipAdd,
                       pressed && profileStyles.pressed,
                     ]}
                   >
-                    <Text
-                      style={[
-                        profileStyles.chipText,
-                        selected && profileStyles.chipTextSelected,
-                      ]}
-                    >
-                      {tag}
-                    </Text>
+                    <Text style={[profileStyles.chipText, profileStyles.chipTextSelected]}>+ Thêm</Text>
                   </Pressable>
-                );
-              })}
+                )}
+              </View>
 
-              {interests.length < MAX_INTERESTS && (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setAddingTag((prev) => !prev)}
-                  style={({ pressed }) => [
-                    profileStyles.chip,
-                    profileStyles.chipAdd,
-                    pressed && profileStyles.pressed,
-                  ]}
-                >
-                  <Text style={[profileStyles.chipText, profileStyles.chipTextSelected]}>+ Thêm</Text>
-                </Pressable>
+              {addingTag && (
+                <View style={profileStyles.addTagRow}>
+                  <TextInput
+                    autoFocus
+                    maxLength={24}
+                    onChangeText={setCustomTag}
+                    onSubmitEditing={handleAddCustomInterest}
+                    placeholder="Nhập sở thích mới..."
+                    placeholderTextColor={colors.muted}
+                    style={profileStyles.addTagInput}
+                    value={customTag}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={handleAddCustomInterest}
+                    style={({ pressed }) => [profileStyles.addTagConfirmBtn, pressed && profileStyles.pressed]}
+                  >
+                    <Text style={profileStyles.addTagConfirmText}>Thêm</Text>
+                  </Pressable>
+                </View>
               )}
             </View>
 
-            {addingTag && (
-              <View style={profileStyles.addTagRow}>
-                <TextInput
-                  autoFocus
-                  maxLength={24}
-                  onChangeText={setCustomTag}
-                  onSubmitEditing={handleAddCustomInterest}
-                  placeholder="Nhập sở thích mới..."
-                  placeholderTextColor={colors.muted}
-                  style={profileStyles.addTagInput}
-                  value={customTag}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={handleAddCustomInterest}
-                  style={({ pressed }) => [profileStyles.addTagConfirmBtn, pressed && profileStyles.pressed]}
-                >
-                  <Text style={profileStyles.addTagConfirmText}>Thêm</Text>
-                </Pressable>
-              </View>
-            )}
-          </View>
+            <View style={profileStyles.fieldBlock}>
+              <Text style={profileStyles.fieldLabel}>Đang tìm</Text>
+              <TextInput
+                editable={!saving}
+                maxLength={MAX_LOOKING_FOR_CHARS}
+                multiline
+                onChangeText={setLookingFor}
+                placeholder="Bạn muốn kết nối với ai?"
+                placeholderTextColor={colors.muted}
+                style={[profileStyles.fieldInput, profileStyles.fieldMultiline]}
+                value={lookingFor}
+              />
+              <Text style={profileStyles.charCounter}>
+                {[...lookingFor].length}/{MAX_LOOKING_FOR_CHARS}
+              </Text>
+            </View>
 
-          <View style={profileStyles.fieldBlock}>
-            <Text style={profileStyles.fieldLabel}>Đang tìm</Text>
-            <TextInput
-              editable={!saving}
-              maxLength={160}
-              multiline
-              onChangeText={setLookingFor}
-              placeholder="Bạn muốn kết nối với ai?"
-              placeholderTextColor={colors.muted}
-              style={[profileStyles.fieldInput, profileStyles.fieldMultiline]}
-              value={lookingFor}
-            />
-          </View>
+            {!!errorText && <Text style={profileStyles.errorNote}>{errorText}</Text>}
 
-          {!!errorText && <Text style={profileStyles.errorNote}>{errorText}</Text>}
-
-          <View style={profileStyles.editActions}>
-            <Button
-              disabled={saving}
-              label={saving ? 'Đang lưu...' : 'Lưu hồ sơ'}
-              onPress={() => void handleSave()}
-            />
             <Pressable
               accessibilityRole="button"
-              disabled={saving}
-              onPress={() => navigation.goBack()}
-              style={({ pressed }) => [profileStyles.cancelEditBtn, pressed && profileStyles.pressed]}
+              onPress={handleDeleteAccount}
+              style={({ pressed }) => [profileStyles.deleteAccountBtn, pressed && profileStyles.pressed]}
             >
-              <Text style={profileStyles.cancelEditText}>Hủy thay đổi</Text>
+              <Ionicons color={colors.primary} name="trash-outline" size={16} />
+              <Text style={profileStyles.deleteAccountText}>Xóa tài khoản</Text>
             </Pressable>
-          </View>
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

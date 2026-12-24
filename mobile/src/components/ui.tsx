@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from 'react';
 import {
-  KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -13,8 +13,20 @@ export function Screen({ children, full = false }: PropsWithChildren<{ full?: bo
           bottom buttons stay visible. "padding" on both platforms: Expo apps
           are edge-to-edge, so Android no longer resizes the window itself. */}
       <KeyboardAvoidingView behavior="padding" style={styles.keyboard}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-          {children}
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+        >
+          <Pressable
+            accessible={false}
+            onPress={() => {
+              if (Platform.OS !== 'web') Keyboard.dismiss();
+            }}
+            style={styles.dismissArea}
+          >
+            {children}
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -57,6 +69,7 @@ export function Field(props: TextInputProps) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   keyboard: { flex: 1 },
+  dismissArea: { flex: 1, width: '100%' },
   content: { flexGrow: 1, width: '100%', maxWidth: 520, alignSelf: 'center', padding: spacing.lg, gap: spacing.md },
   title: { ...typography.title, color: colors.text },
   copy: { ...typography.body, color: colors.muted },

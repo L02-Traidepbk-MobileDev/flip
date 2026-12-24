@@ -1,9 +1,11 @@
-import { useCallback, useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { Pressable, Text, View } from 'react-native';
+import { Animated, Dimensions, Easing, Pressable, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { UserAvatar } from '../../components/UserAvatar';
+import { consumeTabTransitionDirection, setTabTransition } from '../../navigation/tabTransition';
 import type { RootStackParamList } from '../../navigation/types';
 import { getUnreadNotificationCountApi } from '../../services/api';
 import { type ActiveCheckinVenue, useSession } from '../../services/session';
@@ -13,48 +15,6 @@ import { InteractiveMap, type MapCoord, type MapVenueMarker } from './Interactiv
 import { DEFAULT_MAP_CENTER } from './mapHtml';
 
 export type CheckInVenue = ActiveCheckinVenue;
-
-export const DEMO_VENUES: CheckInVenue[] = [
-  {
-    id: 'h6-bk',
-    name: 'Tòa H6',
-    fullName: 'Tòa H6 · ĐH Bách khoa TP.HCM',
-    subtitle: '25 m · Có thể check-in',
-    category: 'campus',
-    latitude: 10.8804,
-    longitude: 106.8054,
-    venueLatitude: 10.8807,
-    venueLongitude: 106.8058,
-    distanceMeters: 25,
-    eligible: true,
-  },
-  {
-    id: 'lib-bk',
-    name: 'Thư viện Trung tâm',
-    fullName: 'Thư viện Trung tâm · ĐH Bách khoa TP.HCM',
-    subtitle: '85 m · Có thể check-in',
-    category: 'library',
-    latitude: 10.8804,
-    longitude: 106.8054,
-    venueLatitude: 10.8798,
-    venueLongitude: 106.8049,
-    distanceMeters: 85,
-    eligible: true,
-  },
-  {
-    id: 'cafe-bk',
-    name: 'Cafe Bistro Kingdom',
-    fullName: 'Cafe Bistro Kingdom · ĐH Bách khoa TP.HCM',
-    subtitle: '110 m · Có thể check-in',
-    category: 'cafe',
-    latitude: 10.8804,
-    longitude: 106.8054,
-    venueLatitude: 10.8801,
-    venueLongitude: 106.8063,
-    distanceMeters: 110,
-    eligible: true,
-  },
-];
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -77,6 +37,10 @@ export function CheckInHeader({
   onPressProfile?: () => void;
   rightSlot?: ReactNode;
 }) {
+  const { session } = useSession();
+  const avatarUri = session?.user?.avatarUrl ?? null;
+  const displayName = session?.user?.displayName ?? session?.account ?? '';
+
   return (
     <View style={checkInSharedStyles.header}>
       <View style={checkInSharedStyles.headerLeft}>
@@ -99,9 +63,18 @@ export function CheckInHeader({
           accessibilityLabel="Hồ sơ cá nhân"
           accessibilityRole="button"
           onPress={onPressProfile}
-          style={({ pressed }) => [checkInSharedStyles.avatarButton, pressed && checkInSharedStyles.pressed]}
+          style={({ pressed }) => [
+            checkInSharedStyles.avatarButton,
+            { overflow: 'hidden' },
+            pressed && checkInSharedStyles.pressed,
+          ]}
         >
-          <Ionicons color={colors.primary} name="person-outline" size={18} />
+          <UserAvatar
+            name={displayName}
+            size={34}
+            token={session?.token}
+            uri={avatarUri}
+          />
         </Pressable>
       )}
     </View>
@@ -180,6 +153,7 @@ export function CheckInScaffold({
   headerRightSlot,
   onBack,
   onSelectTab,
+  hideBottomBar = false,
   children,
 }: {
   title?: string;
@@ -188,6 +162,7 @@ export function CheckInScaffold({
   headerRightSlot?: ReactNode;
   onBack?: () => void;
   onSelectTab?: (tab: 'check-in' | 'discovery' | 'chat' | 'notifications') => void;
+  hideBottomBar?: boolean;
   children: ReactNode;
 }) {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -195,6 +170,20 @@ export function CheckInScaffold({
   const insets = useSafeAreaInsets();
   const [tabNotice, setTabNotice] = useState('');
   const unreadCount = useUnreadNotificationCount(session?.token);
+  const slideX = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const dir = consumeTabTransitionDirection();
+    if (dir === 0) return;
+    const distance = Math.min(Dimensions.get('window').width * 0.35, 140);
+    slideX.setValue(dir * distance);
+    Animated.timing(slideX, {
+      toValue: 0,
+      duration: 210,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [slideX]);
 
   function handleTabPress(tabKey: 'check-in' | 'discovery' | 'chat' | 'notifications', label: string) {
     if (tabKey === activeTab) {
@@ -205,30 +194,31 @@ export function CheckInScaffold({
       onSelectTab(tabKey);
       return;
     }
+    setTabTransition(activeTab, tabKey);
     const routeNames = navigation.getState().routeNames;
     if (tabKey === 'check-in') {
       if (activeCheckin && routeNames.includes('CheckedIn')) {
-        navigation.navigate('CheckedIn', {
+        navigation.replace('CheckedIn', {
           ...activeCheckin.venue,
           momentCount: activeCheckin.momentCount,
         });
         return;
       }
       if (routeNames.includes('CheckInHome')) {
-        navigation.navigate('CheckInHome');
+        navigation.replace('CheckInHome');
         return;
       }
     }
     if (tabKey === 'discovery' && routeNames.includes('Discovery')) {
-      navigation.navigate('Discovery');
+      navigation.replace('Discovery');
       return;
     }
     if (tabKey === 'chat' && routeNames.includes('ChatList')) {
-      navigation.navigate('ChatList');
+      navigation.replace('ChatList');
       return;
     }
     if (tabKey === 'notifications' && routeNames.includes('Notifications')) {
-      navigation.navigate('Notifications');
+      navigation.replace('Notifications');
       return;
     }
     setTabNotice(`Mục "${label}" sẽ được kết nối ở bước tiếp theo.`);
@@ -244,7 +234,7 @@ export function CheckInScaffold({
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={checkInSharedStyles.shell}>
-      <View style={checkInSharedStyles.body}>
+      <Animated.View style={[checkInSharedStyles.body, { transform: [{ translateX: slideX }] }]}>
         <CheckInHeader
           title={title}
           onBack={onBack}
@@ -253,16 +243,17 @@ export function CheckInScaffold({
         />
         {headerRightExtra}
         {children}
-      </View>
+      </Animated.View>
 
       {!!tabNotice && <Text style={checkInSharedStyles.tabNotice}>{tabNotice}</Text>}
 
-      <View
-        style={[
-          checkInSharedStyles.bottomTabBarWrap,
-          { paddingBottom: Math.max(insets.bottom, 8) },
-        ]}
-      >
+      {!hideBottomBar && (
+        <View
+          style={[
+            checkInSharedStyles.bottomTabBarWrap,
+            { paddingBottom: Math.max(insets.bottom, 8) },
+          ]}
+        >
         <View style={checkInSharedStyles.bottomTabBar}>
           {TABS.map((tab) => {
             const active = tab.key === activeTab;
@@ -301,7 +292,8 @@ export function CheckInScaffold({
             );
           })}
         </View>
-      </View>
+        </View>
+      )}
     </SafeAreaView>
   );
 }

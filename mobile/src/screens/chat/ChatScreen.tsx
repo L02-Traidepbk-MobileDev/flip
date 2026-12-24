@@ -1,36 +1,35 @@
-import { useRef, useState, type ComponentProps, type ComponentRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ComponentRef } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
-import { Image, KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { UserAvatar } from '../../components/UserAvatar';
 import type { ScreenProps } from '../../navigation/types';
+import {
+  ApiError,
+  blockUserApi,
+  type ChatMessageItem,
+  type ChatReportReason,
+  getMatchApi,
+  getMessagesApi,
+  type PartnerProfile,
+  reportMatchUserApi,
+  sendMessageApi,
+  unmatchApi,
+} from '../../services/api';
+import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
 import { chatStyles } from './ChatScreen.styles';
-
-type ChatMessage = {
-  id: string;
-  mine: boolean;
-  text: string;
-  time: string;
-  read?: boolean;
-  imageUri?: string;
-};
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
 const QUICK_EMOJIS = ['😊', '😂', '❤️', '🥰', '👍', '🔥'];
 
-const INITIAL_MESSAGES: ChatMessage[] = [
-  { id: 'c1', mine: false, text: 'Bạn đang ở H6 ở NMT hả?', time: '14:02' },
-  { id: 'c2', mine: true, text: 'Đúng rồi, mình đang lấy góc thì xíu nè!', time: '14:05', read: true },
-  { id: 'c3', mine: false, text: 'Học chung không?', time: '14:07' },
+const CHAT_REPORT_REASONS: { key: ChatReportReason; label: string }[] = [
+  { key: 'inappropriate', label: 'Nội dung không phù hợp' },
+  { key: 'harassment', label: 'Quấy rối hoặc thiếu tôn trọng' },
+  { key: 'fake_or_spam', label: 'Tài khoản giả mạo / spam' },
 ];
-
-function formatMessageTime(date = new Date()): string {
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${hours}:${minutes}`;
-}
 
 const SHEET_ACTIONS: {
   key: 'report' | 'block' | 'unmatch';
@@ -58,16 +57,97 @@ const SHEET_ACTIONS: {
   },
 ];
 
-export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
-  const partnerName = route.params.partnerName ?? 'Thảo';
-  const initial = route.params.initial ?? partnerName.charAt(0).toUpperCase();
+function formatMessageTime(iso?: string): string {
+  const date = iso ? new Date(iso) : new Date();
+  if (!Number.isFinite(date.getTime())) return '';
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
 
-  const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
+export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
+  const { session } = useSession();
+  const token = session?.token;
+  const myUserId = session?.user?.id;
+  const matchId = route.params.matchId;
+
+  const [partnerName, setPartnerName] = useState(route.params.partnerName ?? '');
+  const [partnerAvatarUrl, setPartnerAvatarUrl] = useState<string | null>(
+    route.params.partnerAvatarUrl ?? null,
+  );
+  const [partnerProfile, setPartnerProfile] = useState<PartnerProfile | null>(null);
+
+  const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [loading, setLoading] = useState(Boolean(token));
+  const [sending, setSending] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
   const [draft, setDraft] = useState('');
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [reportSheetOpen, setReportSheetOpen] = useState(false);
+  const [selectedReportReason, setSelectedReportReason] = useState<ChatReportReason | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<'report' | 'block' | 'unmatch' | null>(null);
+  const [reportSuccessOpen, setReportSuccessOpen] = useState(false);
+  const [blockSuccessOpen, setBlockSuccessOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const loadConversation = useCallback(
+    async (silent = false) => {
+      if (!token || !matchId) {
+        setLoading(false);
+        return;
+      }
+      if (!silent) setLoading(true);
+      try {
+        const [msgRes, matchRes] = await Promise.all([
+          getMessagesApi(token, matchId, null, 50),
+          partnerProfile
+            ? Promise.resolve(null)
+            : getMatchApi(token, matchId).catch(() => null),
+        ]);
+        if (matchRes?.partner) {
+          setPartnerProfile(matchRes.partner);
+          setPartnerName(matchRes.partner.displayName);
+          if (matchRes.partner.avatarUrl) {
+            setPartnerAvatarUrl(matchRes.partner.avatarUrl);
+          }
+        }
+        setMessages([...msgRes.data].reverse());
+      } catch (err) {
+        if (!silent) {
+          setNotice(
+            err instanceof ApiError
+              ? err.message
+              : err instanceof Error
+                ? err.message
+                : 'Không tải được tin nhắn.',
+          );
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [matchId, partnerProfile, token],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadConversation(false);
+      const interval = setInterval(() => {
+        void loadConversation(true);
+      }, 4000);
+      return () => clearInterval(interval);
+    }, [loadConversation]),
+  );
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: false });
+      }, 60);
+    }
+  }, [messages.length]);
 
   function handleBack() {
     const state = navigation.getState();
@@ -79,52 +159,99 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
     navigation.navigate('ChatList');
   }
 
-  function appendMessage(msg: Omit<ChatMessage, 'id' | 'time'>) {
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: String(Date.now()),
-        time: formatMessageTime(),
-        ...msg,
-      },
-    ]);
-    setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }, 60);
-  }
-
-  function handleSend() {
+  async function handleSend() {
     const trimmed = draft.trim();
-    if (!trimmed) return;
-    appendMessage({ mine: true, text: trimmed, read: true });
-    setDraft('');
-    setEmojiOpen(false);
+    if (!trimmed || sending || !token) return;
+    setSending(true);
+    setNotice('');
+    try {
+      const sent = await sendMessageApi(token, matchId, trimmed);
+      setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
+      setDraft('');
+      setEmojiOpen(false);
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }, 60);
+    } catch (err) {
+      setNotice(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Không gửi được tin nhắn.',
+      );
+    } finally {
+      setSending(false);
+    }
   }
 
-  async function handlePickImage() {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      quality: 0.75,
-    });
-    if (!result.canceled && result.assets[0]?.uri) {
-      appendMessage({ mine: true, text: '', read: true, imageUri: result.assets[0].uri });
+  function requestUserReportConfirmation() {
+    if (actionBusy || !selectedReportReason) return;
+    setReportSheetOpen(false);
+    setPendingConfirm('report');
+  }
+
+  async function executePendingAction() {
+    if (actionBusy || !pendingConfirm || !token) return;
+    const action = pendingConfirm;
+    setActionBusy(true);
+    setNotice('');
+    try {
+      if (action === 'report') {
+        if (!selectedReportReason) return;
+        await reportMatchUserApi(token, matchId, selectedReportReason);
+        setPendingConfirm(null);
+        setSelectedReportReason(null);
+        setReportSuccessOpen(true);
+        return;
+      }
+      if (action === 'block') {
+        await blockUserApi(token, matchId);
+        setPendingConfirm(null);
+        setBlockSuccessOpen(true);
+        return;
+      }
+      await unmatchApi(token, matchId);
+      setPendingConfirm(null);
+      navigation.navigate('ChatList', {
+        removedId: matchId,
+      });
+    } catch (err) {
+      setPendingConfirm(null);
+      setNotice(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Thao tác thất bại. Vui lòng thử lại.',
+      );
+    } finally {
+      setActionBusy(false);
     }
   }
 
   function handleSheetAction(key: 'report' | 'block' | 'unmatch') {
+    if (actionBusy) return;
     setSheetOpen(false);
-    if (key === 'report') {
-      setNotice(`Đã gửi báo cáo đối với ${partnerName}.`);
+    if (!token) {
+      setNotice('Cần đăng nhập để thực hiện thao tác này.');
       return;
     }
-    navigation.navigate('ChatList', {
-      removedId: route.params.matchId,
-      statusNotice: key === 'block' ? `Đã chặn ${partnerName}.` : `Đã bỏ Match với ${partnerName}.`,
-    });
+
+    if (key === 'report') {
+      setSelectedReportReason(null);
+      setNotice('');
+      setReportSheetOpen(true);
+      return;
+    }
+
+    setNotice('');
+    setPendingConfirm(key);
   }
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={chatStyles.chatShell}>
-      <KeyboardAvoidingView behavior="padding" style={chatStyles.chatContainer}>
+      <View style={chatStyles.chatContainer}>
         <View style={chatStyles.chatHeader}>
           <View style={chatStyles.chatHeaderLeft}>
             <Pressable
@@ -136,13 +263,18 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
               <Ionicons color={colors.primary} name="arrow-back" size={18} />
             </Pressable>
             <View style={chatStyles.chatHeaderAvatarWrap}>
-              <View style={chatStyles.chatHeaderAvatar}>
-                <Text style={chatStyles.chatHeaderAvatarText}>{initial}</Text>
+              <View style={[chatStyles.chatHeaderAvatar, { overflow: 'hidden' }]}>
+                <UserAvatar
+                  name={partnerName || route.params.initial}
+                  size={38}
+                  token={token}
+                  uri={partnerAvatarUrl}
+                />
               </View>
               <View style={chatStyles.onlineDot} />
             </View>
             <View style={chatStyles.chatHeaderMeta}>
-              <Text style={chatStyles.chatHeaderName}>{partnerName}</Text>
+              <Text style={chatStyles.chatHeaderName}>{partnerName || 'Cuộc trò chuyện'}</Text>
               <Text style={chatStyles.chatHeaderStatus}>Đang hoạt động</Text>
             </View>
           </View>
@@ -150,6 +282,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           <Pressable
             accessibilityLabel="Tùy chọn trò chuyện"
             accessibilityRole="button"
+            disabled={actionBusy}
             onPress={() => setSheetOpen(true)}
             style={({ pressed }) => [chatStyles.headerCircleBtn, pressed && chatStyles.pressed]}
           >
@@ -160,8 +293,17 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
         <ScrollView
           ref={scrollRef}
           contentContainerStyle={chatStyles.messagesContent}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
           style={chatStyles.messagesScroll}
         >
+          <Pressable
+            accessible={false}
+            onPress={() => {
+              if (Platform.OS !== 'web') Keyboard.dismiss();
+            }}
+            style={{ flexGrow: 1, gap: 16 }}
+          >
           <View style={chatStyles.dayDividerRow}>
             <View style={chatStyles.dayDividerLine} />
             <View style={chatStyles.dayPill}>
@@ -170,38 +312,42 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
             <View style={chatStyles.dayDividerLine} />
           </View>
 
-          {messages.map((item) => (
-            <View
-              key={item.id}
-              style={item.mine ? chatStyles.bubbleRowRight : chatStyles.bubbleRowLeft}
-            >
-              <View style={item.mine ? chatStyles.bubbleMine : chatStyles.bubblePartner}>
-                {item.imageUri ? (
-                  <Image resizeMode="cover" source={{ uri: item.imageUri }} style={chatStyles.bubbleImage} />
-                ) : (
-                  <Text style={item.mine ? chatStyles.bubbleMineText : chatStyles.bubblePartnerText}>
-                    {item.text}
-                  </Text>
-                )}
-              </View>
+          {loading ? (
+            <ActivityIndicator color={colors.primary} size="small" style={{ marginTop: 24 }} />
+          ) : messages.length === 0 ? (
+            <Text style={[chatStyles.metaTime, { textAlign: 'center', marginTop: 12 }]}>
+              Hãy gửi lời chào đầu tiên nhé!
+            </Text>
+          ) : (
+            messages.map((item) => {
+              const mine = myUserId ? item.senderId === myUserId : false;
+              return (
+                <View
+                  key={item.id}
+                  style={mine ? chatStyles.bubbleRowRight : chatStyles.bubbleRowLeft}
+                >
+                  <View style={mine ? chatStyles.bubbleMine : chatStyles.bubblePartner}>
+                    <Text style={mine ? chatStyles.bubbleMineText : chatStyles.bubblePartnerText}>
+                      {item.content}
+                    </Text>
+                  </View>
 
-              {item.mine ? (
-                <View style={chatStyles.metaRowRight}>
-                  <Text style={chatStyles.metaTime}>{item.time}</Text>
-                  <Ionicons
-                    color={item.read ? colors.primary : colors.muted}
-                    name="checkmark-done"
-                    size={14}
-                  />
+                  {mine ? (
+                    <View style={chatStyles.metaRowRight}>
+                      <Text style={chatStyles.metaTime}>{formatMessageTime(item.createdAt)}</Text>
+                      <Ionicons color={colors.primary} name="checkmark-done" size={14} />
+                    </View>
+                  ) : (
+                    <View style={chatStyles.metaRowLeft}>
+                      <Text style={chatStyles.metaTime}>{formatMessageTime(item.createdAt)}</Text>
+                    </View>
+                  )}
                 </View>
-              ) : (
-                <View style={chatStyles.metaRowLeft}>
-                  <Text style={chatStyles.metaTime}>{item.time}</Text>
-                </View>
-              )}
-            </View>
-          ))}
+              );
+            })
+          )}
           {!!notice && <Text style={chatStyles.noticeBanner}>{notice}</Text>}
+          </Pressable>
         </ScrollView>
 
         {emojiOpen && (
@@ -223,7 +369,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           <Pressable
             accessibilityLabel="Chọn ảnh"
             accessibilityRole="button"
-            onPress={() => void handlePickImage()}
+            onPress={() => setNotice('Gửi ảnh trong chat chưa được hỗ trợ ở phiên bản này.')}
             style={({ pressed }) => [chatStyles.composerIconCircle, pressed && chatStyles.pressed]}
           >
             <Ionicons color={colors.primary} name="image-outline" size={20} />
@@ -232,13 +378,14 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           <View style={chatStyles.composerInputPill}>
             <TextInput
               accessibilityLabel="Nhập tin nhắn"
+              editable={!sending}
               maxLength={500}
               placeholder="Nhắn tin..."
               placeholderTextColor={colors.muted}
               style={chatStyles.composerInput}
               value={draft}
               onChangeText={setDraft}
-              onSubmitEditing={handleSend}
+              onSubmitEditing={() => void handleSend()}
             />
             <Pressable
               accessibilityLabel="Chọn biểu tượng cảm xúc"
@@ -253,27 +400,58 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           <Pressable
             accessibilityLabel="Gửi tin nhắn"
             accessibilityRole="button"
-            onPress={handleSend}
+            disabled={sending || !draft.trim()}
+            onPress={() => void handleSend()}
             style={({ pressed }) => [chatStyles.sendButton, pressed && chatStyles.pressed]}
           >
             <Ionicons color={colors.onPrimary} name="paper-plane-outline" size={18} />
           </Pressable>
         </View>
-      </KeyboardAvoidingView>
+      </View>
 
       <Modal
-        animationType="fade"
+        animationType="slide"
         transparent
         visible={sheetOpen}
         onRequestClose={() => setSheetOpen(false)}
       >
         <Pressable onPress={() => setSheetOpen(false)} style={chatStyles.sheetBackdrop}>
           <Pressable onPress={() => {}} style={chatStyles.sheetContainer}>
+            <View style={chatStyles.sheetHandle} />
+
+            <View style={chatStyles.partnerProfileCard}>
+              <View style={chatStyles.partnerAvatarRing}>
+                <UserAvatar
+                  name={partnerProfile?.displayName ?? (partnerName || route.params.initial)}
+                  size={68}
+                  token={token}
+                  uri={partnerProfile?.avatarUrl ?? partnerAvatarUrl}
+                />
+              </View>
+              <Text style={chatStyles.partnerNameTitle}>
+                {partnerProfile?.displayName ?? (partnerName || 'Người dùng')}
+              </Text>
+              {!!partnerProfile?.bio && (
+                <Text style={chatStyles.partnerBioText}>{partnerProfile.bio}</Text>
+              )}
+              {!!partnerProfile?.interests?.length && (
+                <View style={chatStyles.partnerInterestsRow}>
+                  {partnerProfile.interests.map((tag) => (
+                    <View key={tag} style={chatStyles.partnerInterestChip}>
+                      <Text style={chatStyles.partnerInterestText}>{tag}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+
+            <View style={chatStyles.sheetDivider} />
+
             {SHEET_ACTIONS.map((action) => (
               <Pressable
                 key={action.key}
                 accessibilityRole="button"
-                onPress={() => handleSheetAction(action.key)}
+                onPress={() => void handleSheetAction(action.key)}
                 style={({ pressed }) => [chatStyles.sheetActionRow, pressed && chatStyles.pressed]}
               >
                 <View style={chatStyles.sheetActionIcon}>
@@ -293,6 +471,231 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
               style={({ pressed }) => [chatStyles.sheetCloseBtn, pressed && chatStyles.pressed]}
             >
               <Text style={chatStyles.sheetCloseText}>Đóng</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        animationType="slide"
+        onRequestClose={() => {
+          if (!actionBusy) setReportSheetOpen(false);
+        }}
+        transparent
+        visible={reportSheetOpen}
+      >
+        <Pressable
+          onPress={() => {
+            if (!actionBusy) setReportSheetOpen(false);
+          }}
+          style={chatStyles.sheetBackdrop}
+        >
+          <Pressable onPress={() => {}} style={chatStyles.reportSheet}>
+            <View style={chatStyles.sheetHandle} />
+            <Text style={chatStyles.reportTitle}>Tại sao bạn muốn báo cáo?</Text>
+
+            {CHAT_REPORT_REASONS.map((option) => {
+              const selected = selectedReportReason === option.key;
+              return (
+                <Pressable
+                  key={option.key}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  disabled={actionBusy}
+                  onPress={() => setSelectedReportReason(option.key)}
+                  style={({ pressed }) => [
+                    chatStyles.reportOptionRow,
+                    selected && chatStyles.reportOptionRowSelected,
+                    pressed && chatStyles.pressed,
+                  ]}
+                >
+                  <View
+                    style={[
+                      chatStyles.reportRadioOuter,
+                      selected && chatStyles.reportRadioOuterSelected,
+                    ]}
+                  >
+                    {selected && <View style={chatStyles.reportRadioInner} />}
+                  </View>
+                  <Text
+                    style={[
+                      chatStyles.reportOptionText,
+                      selected && chatStyles.reportOptionTextSelected,
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={!selectedReportReason || actionBusy}
+              onPress={requestUserReportConfirmation}
+              style={({ pressed }) => [
+                chatStyles.reportSubmitBtn,
+                (!selectedReportReason || actionBusy) && chatStyles.reportSubmitBtnDisabled,
+                pressed && selectedReportReason && !actionBusy && chatStyles.pressed,
+              ]}
+            >
+              <Text
+                style={[
+                  chatStyles.reportSubmitText,
+                  (!selectedReportReason || actionBusy) && chatStyles.reportSubmitTextDisabled,
+                ]}
+              >
+                {actionBusy
+                  ? 'Đang gửi báo cáo...'
+                  : selectedReportReason
+                    ? 'Gửi báo cáo'
+                    : 'Chọn lý do để tiếp tục'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={actionBusy}
+              onPress={() => setReportSheetOpen(false)}
+              style={({ pressed }) => [chatStyles.reportCancelBtn, pressed && chatStyles.pressed]}
+            >
+              <Text style={chatStyles.reportCancelText}>Hủy</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => {
+          if (!actionBusy) setPendingConfirm(null);
+        }}
+        transparent
+        visible={pendingConfirm !== null}
+      >
+        <Pressable
+          onPress={() => {
+            if (!actionBusy) setPendingConfirm(null);
+          }}
+          style={chatStyles.successBackdrop}
+        >
+          <Pressable onPress={() => {}} style={chatStyles.successCard}>
+            <View style={[chatStyles.successIconCircle, { backgroundColor: '#FFF0F5' }]}>
+              <Ionicons
+                color={colors.primary}
+                name={
+                  pendingConfirm === 'report'
+                    ? 'flag-outline'
+                    : pendingConfirm === 'block'
+                      ? 'ban-outline'
+                      : 'close-circle-outline'
+                }
+                size={26}
+              />
+            </View>
+            <Text style={chatStyles.successTitle}>
+              {pendingConfirm === 'report'
+                ? 'Bạn chắc chắn muốn báo cáo?'
+                : pendingConfirm === 'block'
+                  ? 'Bạn chắc chắn muốn chặn?'
+                  : 'Bạn chắc chắn muốn bỏ Match?'}
+            </Text>
+            <Text style={chatStyles.successBody}>
+              {pendingConfirm === 'report'
+                ? `Báo cáo đối với ${partnerName || 'người dùng này'} sẽ được gửi tới hệ thống kiểm duyệt.`
+                : pendingConfirm === 'block'
+                  ? `Bạn sẽ không còn nhìn thấy ${partnerName || 'người dùng này'} và cuộc trò chuyện sẽ bị đóng vĩnh viễn.`
+                  : `Cuộc trò chuyện với ${partnerName || 'người dùng này'} sẽ bị đóng và ẩn vĩnh viễn.`}
+            </Text>
+            <View style={chatStyles.confirmBtnRow}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={actionBusy}
+                onPress={() => setPendingConfirm(null)}
+                style={({ pressed }) => [chatStyles.confirmCancelBtn, pressed && chatStyles.pressed]}
+              >
+                <Text style={chatStyles.confirmCancelText}>Hủy</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={actionBusy}
+                onPress={() => void executePendingAction()}
+                style={({ pressed }) => [
+                  chatStyles.confirmActionBtn,
+                  (pressed || actionBusy) && chatStyles.pressed,
+                ]}
+              >
+                <Text style={chatStyles.confirmActionText}>
+                  {actionBusy ? 'Đang xử lý...' : 'Xác nhận'}
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setReportSuccessOpen(false)}
+        transparent
+        visible={reportSuccessOpen}
+      >
+        <Pressable
+          onPress={() => setReportSuccessOpen(false)}
+          style={chatStyles.successBackdrop}
+        >
+          <Pressable onPress={() => {}} style={chatStyles.successCard}>
+            <View style={chatStyles.successIconCircle}>
+              <Ionicons color={colors.success} name="checkmark-circle" size={30} />
+            </View>
+            <Text style={chatStyles.successTitle}>Đã gửi báo cáo thành công</Text>
+            <Text style={chatStyles.successBody}>
+              Cảm ơn bạn đã góp phần giữ cộng đồng Flip an toàn. Chúng tôi đã ghi nhận báo cáo đối với {partnerName || 'người dùng này'}.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setReportSuccessOpen(false)}
+              style={({ pressed }) => [chatStyles.successBtn, pressed && chatStyles.pressed]}
+            >
+              <Text style={chatStyles.successBtnText}>Đã hiểu</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => {
+          setBlockSuccessOpen(false);
+          navigation.navigate('ChatList', { removedId: matchId });
+        }}
+        transparent
+        visible={blockSuccessOpen}
+      >
+        <Pressable
+          onPress={() => {
+            setBlockSuccessOpen(false);
+            navigation.navigate('ChatList', { removedId: matchId });
+          }}
+          style={chatStyles.successBackdrop}
+        >
+          <Pressable onPress={() => {}} style={chatStyles.successCard}>
+            <View style={[chatStyles.successIconCircle, { backgroundColor: '#FFF0F5' }]}>
+              <Ionicons color={colors.primary} name="ban-outline" size={28} />
+            </View>
+            <Text style={chatStyles.successTitle}>Đã chặn người dùng</Text>
+            <Text style={chatStyles.successBody}>
+              Bạn đã chặn {partnerName || 'người dùng này'}. Cuộc trò chuyện đã được đóng và hai bạn sẽ không còn nhìn thấy nhau trên Flip.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setBlockSuccessOpen(false);
+                navigation.navigate('ChatList', { removedId: matchId });
+              }}
+              style={({ pressed }) => [chatStyles.successBtn, pressed && chatStyles.pressed]}
+            >
+              <Text style={chatStyles.successBtnText}>Đã hiểu</Text>
             </Pressable>
           </Pressable>
         </Pressable>

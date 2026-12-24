@@ -14,7 +14,7 @@ const introIllustration = require('../../../assets/auth/step1.png');
 
 export function CheckInHomeScreen({ navigation }: ScreenProps<'CheckInHome'>) {
   const { session, activeCheckin, setActiveCheckin } = useSession();
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(activeCheckin || session?.token));
 
   const loadCheckin = useCallback(async () => {
     if (activeCheckin) {
@@ -26,10 +26,12 @@ export function CheckInHomeScreen({ navigation }: ScreenProps<'CheckInHome'>) {
     }
 
     if (!session?.token) {
+      setLoading(false);
       return;
     }
 
     setLoading(true);
+    let redirected = false;
     try {
       const res = await getCurrentCheckinApi(session.token);
       if (res.checkin) {
@@ -47,6 +49,7 @@ export function CheckInHomeScreen({ navigation }: ScreenProps<'CheckInHome'>) {
           isCurrent: true,
         };
         setActiveCheckin({ venue: mappedVenue, momentCount: res.checkin.activeMomentCount });
+        redirected = true;
         navigation.replace('CheckedIn', {
           ...mappedVenue,
           momentCount: res.checkin.activeMomentCount,
@@ -55,7 +58,9 @@ export function CheckInHomeScreen({ navigation }: ScreenProps<'CheckInHome'>) {
     } catch {
       // Keep intro screen if backend is unreachable.
     } finally {
-      setLoading(false);
+      if (!redirected) {
+        setLoading(false);
+      }
     }
   }, [activeCheckin, navigation, session?.token, setActiveCheckin]);
 

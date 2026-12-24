@@ -35,6 +35,9 @@ function easProject(projectRoot: string) {
  */
 export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
   const plugins = [...(config.plugins ?? [])];
+  if (!plugins.includes('expo-secure-store')) {
+    plugins.push('expo-secure-store');
+  }
 
   const iosUrlScheme = process.env.GOOGLE_IOS_URL_SCHEME?.trim();
   if (iosUrlScheme) {

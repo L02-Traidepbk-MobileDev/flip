@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Animated, PanResponder, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Modal, PanResponder, Pressable, Text, View } from 'react-native';
 import { ProtectedImage } from '../../components/ProtectedImage';
 import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
@@ -10,7 +10,9 @@ import {
   createIdempotencyKey,
   getCurrentCheckinApi,
   getDiscoveryDeckApi,
+  type MomentReportReason,
   reactToMomentApi,
+  reportMomentApi,
 } from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
@@ -26,7 +28,6 @@ type DeckItem = {
   photoUrl?: string;
   expiresAt?: string;
   fallbackImage: ReturnType<typeof require>;
-  isDemo?: boolean;
 };
 
 const BACKDROP_CARD_LAYERS: {
@@ -43,27 +44,20 @@ const BACKDROP_CARD_LAYERS: {
   { backgroundColor: '#FCE4EC', borderColor: '#F1BDD0', rotate: '2.5deg', translateX: 4, translateY: 9 },
 ];
 
-const DEMO_MOMENTS: DeckItem[] = [
-  {
-    id: 'm1',
-    authorName: 'Thảo',
-    caption: 'Có ai cùng ôn thi cuối kỳ không? ☕',
-    venueLabel: 'Tòa H6 · Bách khoa',
-    fallbackImage: require('../../../assets/auth/step2.png'),
-    isDemo: true,
-  },
-  {
-    id: 'm2',
-    authorName: 'Minh',
-    caption: 'Cùng học nhóm ở đây nhé! 📚',
-    venueLabel: 'Tòa H6 · Bách khoa',
-    fallbackImage: require('../../../assets/auth/step3.png'),
-    isDemo: true,
-  },
+const SUGGESTED_CATEGORIES: { key: string; label: string; icon: 'cafe-outline' | 'book-outline' | 'business-outline' }[] = [
+  { key: 'cafe', label: 'Quán cà phê', icon: 'cafe-outline' },
+  { key: 'library', label: 'Thư viện', icon: 'book-outline' },
+  { key: 'campus', label: 'Trong trường', icon: 'business-outline' },
+];
+
+const REPORT_REASONS: { key: MomentReportReason; label: string }[] = [
+  { key: 'inappropriate', label: 'Nội dung không phù hợp' },
+  { key: 'harassment', label: 'Quấy rối hoặc thiếu tôn trọng' },
+  { key: 'spam', label: 'Spam / quảng cáo' },
 ];
 
 function formatRemainingTime(expiresAtIso?: string, fallback?: string): string {
-  if (!expiresAtIso) return fallback ?? '1g 12p';
+  if (!expiresAtIso) return fallback ?? '';
   const diffMs = new Date(expiresAtIso).getTime() - Date.now();
   if (!Number.isFinite(diffMs) || diffMs <= 0) return '0p';
   const totalMinutes = Math.max(1, Math.ceil(diffMs / 60000));
@@ -77,13 +71,12 @@ function formatRemainingTime(expiresAtIso?: string, fallback?: string): string {
 
 export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Discovery'>) {
   const { session } = useSession();
-  const venueName = route.params?.venueName ?? 'Tòa H6 · Bách khoa';
-  const remainingTimeParam = route.params?.remainingTime ?? '1g 12p';
+  const venueName = route.params?.venueName ?? 'địa điểm hiện tại';
   const fromLikedNotification = route.params?.fromLikedNotification ?? false;
   const paramUnavailable = route.params?.unavailable ?? false;
   const focusMoment = route.params?.focusMoment;
 
-  const [cards, setCards] = useState<DeckItem[]>(DEMO_MOMENTS);
+  const [cards, setCards] = useState<DeckItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -94,6 +87,10 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   const [unavailable, setUnavailable] = useState(paramUnavailable);
   const [activeVenueLabel, setActiveVenueLabel] = useState(venueName);
   const [notice, setNotice] = useState('');
+  const [reportSheetOpen, setReportSheetOpen] = useState(false);
+  const [selectedReason, setSelectedReason] = useState<MomentReportReason | null>(null);
+  const [reportConfirmOpen, setReportConfirmOpen] = useState(false);
+  const [reportSuccessOpen, setReportSuccessOpen] = useState(false);
   const swipeX = useRef(new Animated.Value(0)).current;
 
   const swipeRotate = swipeX.interpolate({
@@ -108,7 +105,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
 
   const loadDeck = useCallback(async () => {
     if (!session?.token || paramUnavailable) {
-      setCards(DEMO_MOMENTS);
+      setCards([]);
       setNextCursor(null);
       setRequiresCheckin(false);
       setRestrictionMessage('');
@@ -168,9 +165,9 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
         }
         setNotice(error.message);
       } else {
-        // Offline / server not running -> keep demo deck smoothly
-        setCards(DEMO_MOMENTS);
+        setCards([]);
         setNextCursor(null);
+        setNotice(error instanceof Error ? error.message : 'Không kết nối được máy chủ.');
       }
     } finally {
       setLoading(false);
@@ -192,7 +189,6 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   }, [fromLikedNotification, paramUnavailable]);
 
   const currentMoment = cards[currentIndex];
-  const remainingTime = formatRemainingTime(currentMoment?.expiresAt, remainingTimeParam);
   const remainingBehindCount = Math.max(0, cards.length - currentIndex - 1);
   const visibleBackdrops = BACKDROP_CARD_LAYERS.slice(
     0,
@@ -236,22 +232,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   );
 
   async function handleLike() {
-    if (!currentMoment || reacting) return;
-
-    if (fromLikedNotification && currentMoment.isDemo) {
-      navigation.navigate('Match', {
-        partnerName: currentMoment.authorName,
-        matchId: 'match-' + currentMoment.id,
-      });
-      return;
-    }
-
-    if (!session?.token || currentMoment.isDemo) {
-      const nextIdx = currentIndex + 1;
-      setNotice('');
-      setCurrentIndex(nextIdx);
-      return;
-    }
+    if (!currentMoment || reacting || !session?.token) return;
 
     setReacting(true);
     try {
@@ -295,7 +276,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
     if (reacting) return;
 
     const targetMoment = currentMoment;
-    if (session?.token && targetMoment && !targetMoment.isDemo) {
+    if (session?.token && targetMoment) {
       void reactToMomentApi(
         targetMoment.id,
         'pass',
@@ -308,6 +289,45 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
     setNotice(message ?? '');
     setCurrentIndex(nextIdx);
     void loadMoreIfNeeded(nextIdx);
+  }
+
+  function openReportSheet() {
+    if (!currentMoment || reacting) return;
+    setSelectedReason(null);
+    setNotice('');
+    setReportSheetOpen(true);
+  }
+
+  function requestReportConfirmation() {
+    if (!currentMoment || !selectedReason || reacting) return;
+    setReportSheetOpen(false);
+    setReportConfirmOpen(true);
+  }
+
+  async function handleConfirmReport() {
+    if (!currentMoment || !selectedReason || reacting || !session?.token) return;
+    setReacting(true);
+    try {
+      await reportMomentApi(session.token, currentMoment.id, selectedReason);
+      setReportConfirmOpen(false);
+      setSelectedReason(null);
+      const nextIdx = currentIndex + 1;
+      setNotice('');
+      setCurrentIndex(nextIdx);
+      void loadMoreIfNeeded(nextIdx);
+      setReportSuccessOpen(true);
+    } catch (error) {
+      setReportConfirmOpen(false);
+      if (error instanceof ApiError && error.status === 404) {
+        setUnavailable(true);
+      } else if (error instanceof ApiError) {
+        setNotice(error.message);
+      } else {
+        setNotice('Không thể gửi báo cáo lúc này.');
+      }
+    } finally {
+      setReacting(false);
+    }
   }
 
   function handleResetDeck() {
@@ -377,12 +397,6 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   return (
     <CheckInScaffold
       activeTab="discovery"
-      headerRightExtra={
-        <View style={discoveryStyles.timerRow}>
-          <Ionicons color={colors.primary} name="time-outline" size={13} />
-          <Text style={discoveryStyles.timerText}>{remainingTime}</Text>
-        </View>
-      }
       title="Khám phá"
     >
       <View style={discoveryStyles.content}>
@@ -395,22 +409,57 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
             </View>
           </View>
         ) : requiresCheckin ? (
-          <View style={discoveryStyles.deckArea}>
-            <View style={discoveryStyles.emptyCard}>
-              <View style={discoveryStyles.emptyIconCircle}>
-                <Ionicons color={colors.primary} name="location-outline" size={30} />
+          <View style={discoveryStyles.emptyStateWrap}>
+            <View style={discoveryStyles.emptyHero}>
+              <View style={discoveryStyles.photoIllusWrap}>
+                <View style={discoveryStyles.photoIllusAura} />
+                <View style={discoveryStyles.photoIllusBack} />
+                <View style={discoveryStyles.photoIllusFront}>
+                  <Ionicons color={colors.onPrimary} name="image-outline" size={28} />
+                </View>
+                <Ionicons
+                  color={colors.primary}
+                  name="sparkles"
+                  size={18}
+                  style={discoveryStyles.photoIllusSpark}
+                />
               </View>
-              <Text style={discoveryStyles.emptyTitle}>Cần Check-in để khám phá</Text>
-              <Text style={discoveryStyles.emptyBody}>{restrictionMessage}</Text>
-              <View style={discoveryStyles.emptyActions}>
-                <Button label="Check-in ngay" onPress={() => navigation.navigate('LocationVerification')} />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => navigation.navigate('CheckInHome')}
-                  style={({ pressed }) => [discoveryStyles.resetLink, pressed && checkInSharedStyles.pressed]}
-                >
-                  <Text style={discoveryStyles.resetLinkText}>Về Check-in</Text>
-                </Pressable>
+              <Text style={discoveryStyles.emptyTitle}>Chưa có Moment để khám phá</Text>
+              <Text style={discoveryStyles.emptyBody}>
+                {restrictionMessage ||
+                  'Hãy check-in tại một địa điểm gần bạn để chia sẻ Moment và khám phá những kết nối mới nhé!'}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('LocationVerification')}
+                style={({ pressed }) => [discoveryStyles.ctaPillBtn, pressed && checkInSharedStyles.pressed]}
+              >
+                <Ionicons color={colors.onPrimary} name="location" size={18} />
+                <Text style={discoveryStyles.ctaPillText}>Check-in ngay</Text>
+              </Pressable>
+            </View>
+
+            <View style={discoveryStyles.suggestCard}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('LocationVerification')}
+                style={discoveryStyles.suggestHeader}
+              >
+                <Text style={discoveryStyles.suggestTitle}>Gợi ý cho bạn</Text>
+                <Ionicons color={colors.text} name="chevron-forward" size={18} />
+              </Pressable>
+              <View style={discoveryStyles.suggestGrid}>
+                {SUGGESTED_CATEGORIES.map((cat) => (
+                  <Pressable
+                    key={cat.key}
+                    accessibilityRole="button"
+                    onPress={() => navigation.navigate('LocationVerification')}
+                    style={({ pressed }) => [discoveryStyles.suggestTile, pressed && checkInSharedStyles.pressed]}
+                  >
+                    <Ionicons color={colors.primary} name={cat.icon} size={20} />
+                    <Text style={discoveryStyles.suggestTileLabel}>{cat.label}</Text>
+                  </Pressable>
+                ))}
               </View>
             </View>
           </View>
@@ -532,7 +581,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
                 <Pressable
                   accessibilityRole="button"
                   disabled={reacting}
-                  onPress={() => advanceCard()}
+                  onPress={openReportSheet}
                   style={({ pressed }) => [discoveryStyles.actionItem, pressed && checkInSharedStyles.pressed]}
                 >
                   <View style={discoveryStyles.reportCircle}>
@@ -548,31 +597,237 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
             </View>
           </>
         ) : (
-          <View style={discoveryStyles.deckArea}>
-            <View style={discoveryStyles.emptyCard}>
-              <View style={discoveryStyles.emptyIconCircle}>
-                <Ionicons color={colors.primary} name="albums-outline" size={30} />
+          <View style={discoveryStyles.emptyStateWrap}>
+            <View style={discoveryStyles.emptyHero}>
+              <View style={discoveryStyles.photoIllusWrap}>
+                <View style={discoveryStyles.photoIllusAura} />
+                <View style={discoveryStyles.photoIllusBack} />
+                <View style={discoveryStyles.photoIllusFront}>
+                  <Ionicons color={colors.onPrimary} name="image-outline" size={28} />
+                </View>
+                <Ionicons
+                  color={colors.primary}
+                  name="sparkles"
+                  size={18}
+                  style={discoveryStyles.photoIllusSpark}
+                />
               </View>
-              <Text style={discoveryStyles.emptyTitle}>Đã xem hết Moment gần đây</Text>
+              <Text style={discoveryStyles.emptyTitle}>Chưa có Moment để khám phá</Text>
               <Text style={discoveryStyles.emptyBody}>
                 {loadingMore
                   ? 'Đang tải thêm khoảnh khắc mới...'
-                  : `Hiện chưa có thêm khoảnh khắc mới tại ${activeVenueLabel}. Hãy quay lại sau hoặc đăng thêm Moment của bạn.`}
+                  : `Hãy check-in tại một địa điểm gần bạn để chia sẻ Moment và khám phá những kết nối mới nhé!`}
               </Text>
-              <View style={discoveryStyles.emptyActions}>
-                <Button label="Quay lại Check-in" onPress={() => navigation.navigate('CheckInHome')} />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={handleResetDeck}
-                  style={({ pressed }) => [discoveryStyles.resetLink, pressed && checkInSharedStyles.pressed]}
-                >
-                  <Text style={discoveryStyles.resetLinkText}>Tải lại thẻ bài</Text>
-                </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('LocationVerification')}
+                style={({ pressed }) => [discoveryStyles.ctaPillBtn, pressed && checkInSharedStyles.pressed]}
+              >
+                <Ionicons color={colors.onPrimary} name="location" size={18} />
+                <Text style={discoveryStyles.ctaPillText}>Check-in ngay</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleResetDeck}
+                style={({ pressed }) => [discoveryStyles.resetLink, pressed && checkInSharedStyles.pressed]}
+              >
+                <Text style={discoveryStyles.resetLinkText}>Tải lại thẻ bài</Text>
+              </Pressable>
+            </View>
+
+            <View style={discoveryStyles.suggestCard}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('LocationVerification')}
+                style={discoveryStyles.suggestHeader}
+              >
+                <Text style={discoveryStyles.suggestTitle}>Gợi ý cho bạn</Text>
+                <Ionicons color={colors.text} name="chevron-forward" size={18} />
+              </Pressable>
+              <View style={discoveryStyles.suggestGrid}>
+                {SUGGESTED_CATEGORIES.map((cat) => (
+                  <Pressable
+                    key={cat.key}
+                    accessibilityRole="button"
+                    onPress={() => navigation.navigate('LocationVerification')}
+                    style={({ pressed }) => [discoveryStyles.suggestTile, pressed && checkInSharedStyles.pressed]}
+                  >
+                    <Ionicons color={colors.primary} name={cat.icon} size={20} />
+                    <Text style={discoveryStyles.suggestTileLabel}>{cat.label}</Text>
+                  </Pressable>
+                ))}
               </View>
             </View>
           </View>
         )}
       </View>
+
+      <Modal
+        animationType="slide"
+        onRequestClose={() => {
+          if (!reacting) setReportSheetOpen(false);
+        }}
+        transparent
+        visible={reportSheetOpen}
+      >
+        <Pressable
+          onPress={() => {
+            if (!reacting) setReportSheetOpen(false);
+          }}
+          style={discoveryStyles.modalBackdrop}
+        >
+          <Pressable onPress={() => {}} style={discoveryStyles.reportSheet}>
+            <View style={discoveryStyles.sheetHandle} />
+            <Text style={discoveryStyles.reportTitle}>Tại sao bạn muốn báo cáo?</Text>
+
+            {REPORT_REASONS.map((option) => {
+              const selected = selectedReason === option.key;
+              return (
+                <Pressable
+                  key={option.key}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  disabled={reacting}
+                  onPress={() => setSelectedReason(option.key)}
+                  style={({ pressed }) => [
+                    discoveryStyles.reportOptionRow,
+                    selected && discoveryStyles.reportOptionRowSelected,
+                    pressed && checkInSharedStyles.pressed,
+                  ]}
+                >
+                  <View
+                    style={[
+                      discoveryStyles.reportRadioOuter,
+                      selected && discoveryStyles.reportRadioOuterSelected,
+                    ]}
+                  >
+                    {selected && <View style={discoveryStyles.reportRadioInner} />}
+                  </View>
+                  <Text
+                    style={[
+                      discoveryStyles.reportOptionText,
+                      selected && discoveryStyles.reportOptionTextSelected,
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={!selectedReason || reacting}
+              onPress={requestReportConfirmation}
+              style={({ pressed }) => [
+                discoveryStyles.reportSubmitBtn,
+                (!selectedReason || reacting) && discoveryStyles.reportSubmitBtnDisabled,
+                pressed && selectedReason && !reacting && checkInSharedStyles.pressed,
+              ]}
+            >
+              <Text
+                style={[
+                  discoveryStyles.reportSubmitText,
+                  (!selectedReason || reacting) && discoveryStyles.reportSubmitTextDisabled,
+                ]}
+              >
+                {reacting
+                  ? 'Đang gửi báo cáo...'
+                  : selectedReason
+                    ? 'Gửi báo cáo'
+                    : 'Chọn lý do để tiếp tục'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={reacting}
+              onPress={() => setReportSheetOpen(false)}
+              style={({ pressed }) => [discoveryStyles.reportCancelBtn, pressed && checkInSharedStyles.pressed]}
+            >
+              <Text style={discoveryStyles.reportCancelText}>Hủy</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => {
+          if (!reacting) setReportConfirmOpen(false);
+        }}
+        transparent
+        visible={reportConfirmOpen}
+      >
+        <Pressable
+          onPress={() => {
+            if (!reacting) setReportConfirmOpen(false);
+          }}
+          style={discoveryStyles.successBackdrop}
+        >
+          <Pressable onPress={() => {}} style={discoveryStyles.successCard}>
+            <View style={[discoveryStyles.successIconCircle, { backgroundColor: '#FFF0F5' }]}>
+              <Ionicons color={colors.primary} name="flag-outline" size={26} />
+            </View>
+            <Text style={discoveryStyles.successTitle}>Bạn chắc chắn muốn báo cáo?</Text>
+            <Text style={discoveryStyles.successBody}>
+              Khoảnh khắc này sẽ bị ẩn khỏi màn hình của bạn và được gửi tới hệ thống kiểm duyệt.
+            </Text>
+            <View style={discoveryStyles.confirmBtnRow}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={reacting}
+                onPress={() => setReportConfirmOpen(false)}
+                style={({ pressed }) => [discoveryStyles.confirmCancelBtn, pressed && checkInSharedStyles.pressed]}
+              >
+                <Text style={discoveryStyles.confirmCancelText}>Hủy</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={reacting}
+                onPress={() => void handleConfirmReport()}
+                style={({ pressed }) => [
+                  discoveryStyles.confirmActionBtn,
+                  (pressed || reacting) && checkInSharedStyles.pressed,
+                ]}
+              >
+                <Text style={discoveryStyles.confirmActionText}>
+                  {reacting ? 'Đang gửi...' : 'Xác nhận'}
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setReportSuccessOpen(false)}
+        transparent
+        visible={reportSuccessOpen}
+      >
+        <Pressable
+          onPress={() => setReportSuccessOpen(false)}
+          style={discoveryStyles.successBackdrop}
+        >
+          <Pressable onPress={() => {}} style={discoveryStyles.successCard}>
+            <View style={discoveryStyles.successIconCircle}>
+              <Ionicons color={colors.success} name="checkmark-circle" size={30} />
+            </View>
+            <Text style={discoveryStyles.successTitle}>Đã gửi báo cáo thành công</Text>
+            <Text style={discoveryStyles.successBody}>
+              Cảm ơn bạn đã góp phần giữ cộng đồng Flip an toàn. Khoảnh khắc này đã được ẩn khỏi màn hình của bạn.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setReportSuccessOpen(false)}
+              style={({ pressed }) => [discoveryStyles.successBtn, pressed && checkInSharedStyles.pressed]}
+            >
+              <Text style={discoveryStyles.successBtnText}>Đã hiểu</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </CheckInScaffold>
   );
 }

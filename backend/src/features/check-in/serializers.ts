@@ -7,6 +7,8 @@ export type VenueRow = {
   location_id: string;
   location_name: string;
   location_category: string;
+  location_latitude?: number | string | null;
+  location_longitude?: number | string | null;
 };
 
 export type CheckinRow = VenueRow & {
@@ -25,10 +27,14 @@ export type MomentRow = VenueRow & {
 };
 
 export function serializeVenue(row: VenueRow) {
+  const lat = row.location_latitude != null ? Number(row.location_latitude) : undefined;
+  const lon = row.location_longitude != null ? Number(row.location_longitude) : undefined;
   return {
     id: row.location_id,
     name: row.location_name,
     category: row.location_category.toLowerCase(),
+    ...(Number.isFinite(lat) ? { latitude: lat } : {}),
+    ...(Number.isFinite(lon) ? { longitude: lon } : {}),
   };
 }
 

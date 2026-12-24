@@ -77,3 +77,10 @@ export const PATCH = route(async (request) => {
   const me = await updateProfile({ userId: user.userId, changes, avatar, origin: publicOrigin(request) });
   return Response.json(me);
 });
+
+/** Alias for multipart avatar uploads from React Native Android where PATCH + FormData can fail. */
+export const POST = PATCH;
+
+export function OPTIONS() {
+  return new Response(null, { status: 204 });
+}

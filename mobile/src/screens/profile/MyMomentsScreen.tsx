@@ -1,89 +1,85 @@
 import { useCallback, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { ProtectedImage } from '../../components/ProtectedImage';
 import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
-import { deleteMomentApi, getCurrentMomentsApi, type MyMomentItem } from '../../services/api';
+import { ApiError, deleteMomentApi, getCurrentMomentsApi, type MyMomentItem } from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
 import { CheckInScaffold } from '../check-in/CheckInShared';
 import { profileStyles } from './ProfileScreens.styles';
 
-const FALLBACK_MOMENT_THUMB = require('../../../assets/auth/step2.png');
+function formatCheckinTime(publishedAtIso: string, expiresAtIso: string, status: MyMomentItem['status']): string {
+  const published = new Date(publishedAtIso);
+  let datePart = '';
+  if (Number.isFinite(published.getTime())) {
+    const hh = String(published.getHours()).padStart(2, '0');
+    const mm = String(published.getMinutes()).padStart(2, '0');
+    const dd = String(published.getDate()).padStart(2, '0');
+    const mo = String(published.getMonth() + 1).padStart(2, '0');
+    datePart = `${hh}:${mm} · ${dd}/${mo}`;
+  }
 
-function formatRemaining(expiresAtIso: string): string {
+  if (status !== 'active') {
+    return datePart ? `${datePart} · Đã hết hạn` : 'Đã hết hạn';
+  }
+
   const diffMs = new Date(expiresAtIso).getTime() - Date.now();
-  if (!Number.isFinite(diffMs) || diffMs <= 0) return '0p';
+  if (!Number.isFinite(diffMs) || diffMs <= 0) {
+    return datePart ? `${datePart} · Đã hết hạn` : 'Đã hết hạn';
+  }
   const totalMinutes = Math.max(1, Math.ceil(diffMs / 60000));
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  return hours > 0 ? `${hours}g ${minutes}p` : `${minutes}p`;
+  const remaining = hours > 0 ? `còn ${hours}g ${minutes}p` : `còn ${minutes}p`;
+  return datePart ? `${datePart} · ${remaining}` : remaining;
 }
 
-function buildFallbackMoments(venueName: string, venueId: string, count: number): MyMomentItem[] {
-  const safeCount = Math.max(count, 1);
-  return Array.from({ length: safeCount }, (_, idx) => {
-    const minutesLeft = idx === 0 ? 72 : 108;
-    return {
-      id: `demo-moment-${idx + 1}`,
-      photoUrl: '',
-      caption: idx === 0 ? 'Khoảnh khắc vừa check-in' : 'Cùng học nhóm ở đây nhé!',
-      venue: { id: venueId, name: venueName },
-      publishedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + minutesLeft * 60000).toISOString(),
-      status: 'active',
-    };
-  });
-}
-
-export function MyMomentsScreen({ route, navigation }: ScreenProps<'MyMoments'>) {
-  const initialMomentId = route.params?.momentId ?? null;
+export function MyMomentsScreen({ navigation }: ScreenProps<'MyMoments'>) {
   const { session, activeCheckin, setActiveCheckin } = useSession();
   const [moments, setMoments] = useState<MyMomentItem[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(initialMomentId);
   const [loading, setLoading] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [errorText, setErrorText] = useState('');
 
-  const loadMoments = useCallback(async () => {
-    const venueName = activeCheckin?.venue.name ?? 'Tòa H6 · ĐH Bách khoa';
-    const venueId = activeCheckin?.venue.id ?? 'h6-bk';
-    const fallbackCount = activeCheckin?.momentCount ?? 0;
-
-    if (!session?.token) {
-      setMoments(fallbackCount > 0 ? buildFallbackMoments(venueName, venueId, fallbackCount) : []);
-      return;
-    }
-
-    setLoading(true);
-    setErrorText('');
-    try {
-      const res = await getCurrentMomentsApi(session.token);
-      const activeList = res.data.filter((m) => m.status === 'active');
-      setMoments(activeList);
-    } catch {
-      if (fallbackCount > 0) {
-        setMoments(buildFallbackMoments(venueName, venueId, fallbackCount));
+  const loadMoments = useCallback(
+    async (isRefresh = false) => {
+      if (!session?.token) {
+        setMoments([]);
+        return;
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [activeCheckin, session?.token]);
+
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      setErrorText('');
+      try {
+        const res = await getCurrentMomentsApi(session.token);
+        setMoments(res.data);
+      } catch (err) {
+        setMoments([]);
+        setErrorText(
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : 'Không tải được lịch sử Moment.',
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [session?.token],
+  );
 
   useFocusEffect(
     useCallback(() => {
-      void loadMoments();
+      void loadMoments(false);
     }, [loadMoments]),
   );
-
-  const singleTarget =
-    selectedId !== null
-      ? moments.find((m) => m.id === selectedId) ?? null
-      : moments.length === 1
-        ? moments[0]
-        : null;
 
   function handleAddMoment() {
     if (activeCheckin?.venue) {
@@ -94,65 +90,43 @@ export function MyMomentsScreen({ route, navigation }: ScreenProps<'MyMoments'>)
   }
 
   async function handleDeleteMoment(momentId: string) {
-    if (deleting) return;
-    setDeleting(true);
+    if (deletingId || !session?.token) return;
+    setDeletingId(momentId);
     setErrorText('');
     try {
-      if (session?.token && !momentId.startsWith('demo-')) {
-        const res = await deleteMomentApi(momentId, session.token);
-        if (!res.checkin) {
-          setActiveCheckin(null);
-          setMoments([]);
-          navigation.goBack();
-          return;
-        }
-        if (activeCheckin) {
-          setActiveCheckin({
-            venue: activeCheckin.venue,
-            momentCount: res.checkin.activeMomentCount,
-          });
-        }
-        const remaining = moments.filter((m) => m.id !== momentId);
-        setMoments(remaining);
-        setSelectedId(null);
-      } else {
-        const remaining = moments.filter((m) => m.id !== momentId);
-        if (remaining.length === 0) {
-          setActiveCheckin(null);
-          setMoments([]);
-          navigation.goBack();
-          return;
-        }
-        if (activeCheckin) {
-          setActiveCheckin({
-            venue: activeCheckin.venue,
-            momentCount: remaining.length,
-          });
-        }
-        setMoments(remaining);
-        setSelectedId(null);
+      const res = await deleteMomentApi(momentId, session.token);
+      const remaining = moments.filter((m) => m.id !== momentId);
+      setMoments(remaining);
+
+      if (!res.checkin) {
+        setActiveCheckin(null);
+      } else if (activeCheckin) {
+        setActiveCheckin({
+          venue: activeCheckin.venue,
+          momentCount: res.checkin.activeMomentCount,
+        });
       }
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : 'Không thể xóa Moment lúc này.');
+      setErrorText(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Không thể xóa Moment lúc này.',
+      );
     } finally {
-      setDeleting(false);
+      setDeletingId(null);
     }
   }
 
   return (
     <CheckInScaffold
       headerRightSlot={<View style={{ width: 36 }} />}
-      onBack={() => {
-        if (selectedId && moments.length > 1) {
-          setSelectedId(null);
-          return;
-        }
-        navigation.goBack();
-      }}
-      title="Moment của tôi"
+      onBack={() => navigation.goBack()}
+      title="Lịch sử Moment"
     >
       <View style={profileStyles.momentsBody}>
-        {loading ? (
+        {loading && moments.length === 0 ? (
           <View style={profileStyles.momentsCenter}>
             <ActivityIndicator color={colors.primary} size="large" />
           </View>
@@ -164,104 +138,86 @@ export function MyMomentsScreen({ route, navigation }: ScreenProps<'MyMoments'>)
               </View>
               <Text style={profileStyles.momentsTitle}>Chưa có Moment nào</Text>
               <Text style={profileStyles.momentsSubtitle}>
-                Hãy check-in và chia sẻ một khoảnh khắc để khám phá mọi người xung quanh.
+                Hãy check-in tại một địa điểm gần bạn và đăng Moment đầu tiên nhé.
               </Text>
-            </View>
-            <View style={profileStyles.momentsActions}>
-              <Button label="Đăng Moment ngay" onPress={handleAddMoment} />
-            </View>
-          </>
-        ) : singleTarget ? (
-          <>
-            <View style={profileStyles.momentsCenter}>
-              <View style={profileStyles.singleMomentThumbWrap}>
-                <ProtectedImage
-                  fallbackSource={FALLBACK_MOMENT_THUMB}
-                  resizeMode="cover"
-                  style={profileStyles.singleMomentThumb}
-                  token={session?.token}
-                  uri={singleTarget.photoUrl || null}
-                />
-              </View>
-
-              <Text style={profileStyles.momentsTitle}>Moment của bạn</Text>
-              <Text style={profileStyles.momentsSubtitle}>
-                {`Moment này còn ${formatRemaining(singleTarget.expiresAt)}.\nBạn có thể đăng thêm tại cùng địa điểm.`}
-              </Text>
-
-              {moments.length > 1 && (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setSelectedId(null)}
-                  style={({ pressed }) => [profileStyles.backToListLink, pressed && profileStyles.pressed]}
-                >
-                  <Text style={profileStyles.backToListText}>
-                    Xem tất cả {moments.length} Moment
-                  </Text>
-                </Pressable>
-              )}
-
               {!!errorText && <Text style={profileStyles.errorNote}>{errorText}</Text>}
             </View>
-
             <View style={profileStyles.momentsActions}>
-              <Button label="Đăng thêm Moment" onPress={handleAddMoment} />
-              <Button
-                disabled={deleting}
-                label={deleting ? 'Đang xóa...' : 'Xóa Moment'}
-                onPress={() => void handleDeleteMoment(singleTarget.id)}
-                secondary
-              />
+              <Button label="Đăng Moment mới" onPress={handleAddMoment} />
             </View>
           </>
         ) : (
           <>
-            <View style={profileStyles.momentsCenter}>
-              <View style={profileStyles.multiMomentIconCircle}>
-                <Ionicons color={colors.primary} name="images-outline" size={34} />
-              </View>
-
-              <Text style={profileStyles.momentsTitle}>{moments.length} Moment đang hiển thị</Text>
-
-              <View style={profileStyles.momentsList}>
-                {moments.map((item, idx) => (
-                  <Pressable
-                    key={item.id}
-                    accessibilityRole="button"
-                    onPress={() => setSelectedId(item.id)}
-                    style={({ pressed }) => [profileStyles.momentItemRow, pressed && profileStyles.pressed]}
-                  >
-                    <View style={profileStyles.momentItemLeft}>
-                      <View style={profileStyles.miniThumb}>
-                        <ProtectedImage
-                          fallbackSource={FALLBACK_MOMENT_THUMB}
-                          resizeMode="cover"
-                          style={profileStyles.miniThumbImage}
-                          token={session?.token}
-                          uri={item.photoUrl || null}
-                        />
-                      </View>
-                      <Text style={profileStyles.momentItemText}>
-                        Moment {idx + 1} · còn {formatRemaining(item.expiresAt)}
-                      </Text>
+            {!!errorText && <Text style={profileStyles.errorNote}>{errorText}</Text>}
+            <ScrollView
+              contentContainerStyle={profileStyles.momentHistoryListContent}
+              refreshControl={
+                <RefreshControl
+                  colors={[colors.primary]}
+                  onRefresh={() => void loadMoments(true)}
+                  refreshing={refreshing}
+                  tintColor={colors.primary}
+                />
+              }
+              showsVerticalScrollIndicator={false}
+              style={profileStyles.momentHistoryList}
+            >
+              {moments.map((moment) => {
+                const isDeletingThis = deletingId === moment.id;
+                return (
+                  <View key={moment.id} style={profileStyles.momentHistoryRow}>
+                    <View style={profileStyles.momentHistoryThumbWrap}>
+                      <ProtectedImage
+                        fallbackElement={
+                          <Ionicons color={colors.primary} name="image-outline" size={24} />
+                        }
+                        resizeMode="cover"
+                        style={profileStyles.momentHistoryThumb}
+                        token={session?.token}
+                        uri={moment.photoUrl}
+                      />
                     </View>
-                    <Ionicons color={colors.primary} name="chevron-forward" size={18} />
-                  </Pressable>
-                ))}
-              </View>
-            </View>
+
+                    <View style={profileStyles.momentHistoryMeta}>
+                      <Text numberOfLines={1} style={profileStyles.momentHistoryVenue}>
+                        {moment.venue.name}
+                      </Text>
+                      <View style={profileStyles.momentHistoryTimeRow}>
+                        <Ionicons color={colors.muted} name="time-outline" size={13} />
+                        <Text numberOfLines={1} style={profileStyles.momentHistoryTime}>
+                          {formatCheckinTime(moment.publishedAt, moment.expiresAt, moment.status)}
+                        </Text>
+                      </View>
+                      {!!moment.caption && (
+                        <Text numberOfLines={1} style={profileStyles.momentHistoryCaption}>
+                          {moment.caption}
+                        </Text>
+                      )}
+                    </View>
+
+                    <Pressable
+                      accessibilityLabel={`Xóa Moment tại ${moment.venue.name}`}
+                      accessibilityRole="button"
+                      disabled={deletingId !== null}
+                      onPress={() => void handleDeleteMoment(moment.id)}
+                      style={({ pressed }) => [
+                        profileStyles.momentDeleteBtn,
+                        (pressed || deletingId !== null) && profileStyles.pressed,
+                      ]}
+                    >
+                      {isDeletingThis ? (
+                        <ActivityIndicator color={colors.primary} size="small" />
+                      ) : (
+                        <Ionicons color={colors.primary} name="trash-outline" size={18} />
+                      )}
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </ScrollView>
 
             <View style={profileStyles.momentsActions}>
               <Button label="Đăng thêm Moment" onPress={handleAddMoment} />
-              <Button
-                label="Tiếp tục khám phá"
-                onPress={() =>
-                  navigation.navigate('Discovery', {
-                    venueName: activeCheckin?.venue.name,
-                  })
-                }
-                secondary
-              />
             </View>
           </>
         )}

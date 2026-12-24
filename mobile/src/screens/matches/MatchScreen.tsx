@@ -1,19 +1,34 @@
-import { Image, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ProtectedImage } from '../../components/ProtectedImage';
+import { getAvatarInitial } from '../../components/UserAvatar';
 import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
 import { useSession } from '../../services/session';
+import { colors, fonts } from '../../theme/tokens';
 import { matchStyles } from './MatchScreen.styles';
 
-const leftPhoto = require('../../../assets/auth/step3.png');
-const rightPhoto = require('../../../assets/auth/step2.png');
+function AvatarPlaceholder({ label, tintBg }: { label: string; tintBg: string }) {
+  const initial = getAvatarInitial(label);
+  return (
+    <View
+      style={[
+        matchStyles.polaroidImage,
+        { backgroundColor: tintBg, alignItems: 'center', justifyContent: 'center' },
+      ]}
+    >
+      <Text style={{ fontFamily: fonts.bold, fontSize: 42, color: colors.primary }}>{initial}</Text>
+    </View>
+  );
+}
 
 export function MatchScreen({ route, navigation }: ScreenProps<'Match'>) {
   const { session } = useSession();
-  const partnerName = route.params?.partnerName ?? 'Thảo';
-  const matchId = route.params?.matchId ?? 'match-thao';
-  const partnerAvatarUrl = route.params?.partnerAvatarUrl;
+  const myName = session?.user?.displayName ?? session?.account ?? 'Bạn';
+  const myAvatarUrl = session?.user?.avatarUrl ?? null;
+  const partnerName = route.params?.partnerName ?? 'Người dùng';
+  const matchId = route.params?.matchId ?? '';
+  const partnerAvatarUrl = route.params?.partnerAvatarUrl ?? null;
 
   function handleStartChat() {
     navigation.reset({
@@ -26,6 +41,7 @@ export function MatchScreen({ route, navigation }: ScreenProps<'Match'>) {
             matchId,
             partnerName,
             initial: partnerName.charAt(0).toUpperCase(),
+            partnerAvatarUrl,
           },
         },
       ],
@@ -38,17 +54,29 @@ export function MatchScreen({ route, navigation }: ScreenProps<'Match'>) {
         <View style={matchStyles.stage}>
           <View style={matchStyles.polaroidRow}>
             <View style={[matchStyles.polaroidCard, matchStyles.polaroidLeft]}>
-              <Image resizeMode="cover" source={leftPhoto} style={matchStyles.polaroidImage} />
+              {myAvatarUrl ? (
+                <ProtectedImage
+                  resizeMode="cover"
+                  style={matchStyles.polaroidImage}
+                  token={session?.token}
+                  uri={myAvatarUrl}
+                />
+              ) : (
+                <AvatarPlaceholder label={myName} tintBg="#FCE8EE" />
+              )}
               <Text style={matchStyles.polaroidLabel}>Bạn</Text>
             </View>
             <View style={[matchStyles.polaroidCard, matchStyles.polaroidRight]}>
-              <ProtectedImage
-                fallbackSource={rightPhoto}
-                resizeMode="cover"
-                style={matchStyles.polaroidImage}
-                token={session?.token}
-                uri={partnerAvatarUrl}
-              />
+              {partnerAvatarUrl ? (
+                <ProtectedImage
+                  resizeMode="cover"
+                  style={matchStyles.polaroidImage}
+                  token={session?.token}
+                  uri={partnerAvatarUrl}
+                />
+              ) : (
+                <AvatarPlaceholder label={partnerName} tintBg="#EDEFF7" />
+              )}
               <Text style={matchStyles.polaroidLabel}>{partnerName}</Text>
             </View>
           </View>

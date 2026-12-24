@@ -6,6 +6,7 @@ import { distanceMeters, sqlDistanceMeters } from "@/lib/geo";
 import { ApiError, notFound, validationError } from "@/lib/http";
 import type { CheckinRow, MomentRow } from "./serializers";
 import { serializeCheckin } from "./serializers";
+import { syncNearbyOsmVenues } from "./osmDiscovery";
 
 /*
  * Check-in rules (docs/Use_Case_Scenarios.md 5.1.A):
@@ -24,6 +25,8 @@ type EndReason = "CANCELLED" | "SWITCHED" | "NO_VALID_MOMENT" | "RESTRICTED";
 const CHECKIN_SELECT = `
   SELECT c.check_in_id, c.started_at, c.location_id,
          l.name AS location_name, l.category AS location_category,
+         l.latitude::double precision AS location_latitude,
+         l.longitude::double precision AS location_longitude,
          (SELECT count(*) FROM moments m
            WHERE m.check_in_id = c.check_in_id
              AND m.status = 'ACTIVE' AND m.expires_at > NOW()) AS active_moment_count
@@ -32,7 +35,9 @@ const CHECKIN_SELECT = `
 
 const MOMENT_SELECT = `
   SELECT m.moment_id, m.image_url, m.caption, m.status, m.published_at, m.expires_at,
-         l.location_id, l.name AS location_name, l.category AS location_category
+         l.location_id, l.name AS location_name, l.category AS location_category,
+         l.latitude::double precision AS location_latitude,
+         l.longitude::double precision AS location_longitude
   FROM moments m
   JOIN check_ins c ON c.check_in_id = m.check_in_id
   JOIN locations l ON l.location_id = c.location_id`;
@@ -105,10 +110,12 @@ export type VenueSuggestionRow = {
   location_id: string;
   location_name: string;
   location_category: string;
+  location_latitude: number;
+  location_longitude: number;
   distance: number;
 };
 
-export async function listNearbyVenues(params: {
+async function queryNearbyVenuesFromDb(params: {
   latitude: number;
   longitude: number;
   query: string | null;
@@ -126,6 +133,8 @@ export async function listNearbyVenues(params: {
   const { rows } = await getDatabasePool().query<VenueSuggestionRow>(
     `SELECT * FROM (
        SELECT l.location_id, l.name AS location_name, l.category AS location_category,
+              l.latitude::double precision AS location_latitude,
+              l.longitude::double precision AS location_longitude,
               l.radius_meters, ${sqlDistanceMeters("l.latitude", "l.longitude", "$1", "$2")} AS distance
        FROM locations l
        WHERE l.is_active
@@ -135,6 +144,29 @@ export async function listNearbyVenues(params: {
      LIMIT $${values.length - 1} OFFSET $${values.length}`,
     values,
   );
+  return rows;
+}
+
+export async function listNearbyVenues(params: {
+  latitude: number;
+  longitude: number;
+  query: string | null;
+  limit: number;
+  offset: number;
+}) {
+  const rows = await queryNearbyVenuesFromDb(params);
+  if (rows.length > 0 || params.query || params.offset > 0) {
+    return rows;
+  }
+
+  const inserted = await syncNearbyOsmVenues(
+    params.latitude,
+    params.longitude,
+    RULES.geofenceMaxMeters,
+  );
+  if (inserted > 0) {
+    return queryNearbyVenuesFromDb(params);
+  }
   return rows;
 }
 
