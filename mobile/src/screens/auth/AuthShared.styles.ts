@@ -1,0 +1,183 @@
+import { StyleSheet } from 'react-native';
+import { colors, fonts, radius, spacing, typography } from '../../theme/tokens';
+
+export const authStyles = StyleSheet.create({
+  screenContainer: {
+    flex: 1,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.md,
+    gap: spacing.lg,
+  },
+  header: {
+    width: '100%',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+    position: 'relative',
+  },
+  backButton: {
+    position: 'absolute',
+    left: 0,
+    top: 4,
+    width: 36,
+    height: 36,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1,
+  },
+  logo: {
+    width: 148,
+    height: 74,
+    aspectRatio: 1774 / 887,
+  },
+  title: {
+    ...typography.title,
+    fontSize: 22,
+    lineHeight: 30,
+    color: colors.text,
+    textAlign: 'center',
+    marginTop: spacing.xs,
+  },
+  subtitleSlot: {
+    minHeight: 44,
+    justifyContent: 'flex-start',
+    alignItems: 'center',
+  },
+  subtitle: {
+    ...typography.body,
+    fontSize: 15,
+    lineHeight: 22,
+    color: colors.muted,
+    textAlign: 'center',
+    maxWidth: 320,
+  },
+  methods: {
+    width: '100%',
+    gap: spacing.md,
+  },
+  socialButton: {
+    minHeight: 52,
+    borderRadius: radius.pill,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: spacing.xl,
+    position: 'relative',
+  },
+  googleButton: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  facebookButton: {
+    backgroundColor: '#1877F2',
+  },
+  phoneButton: {
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+  },
+  pressed: {
+    opacity: 0.72,
+  },
+  iconSlot: {
+    position: 'absolute',
+    left: spacing.lg,
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lightButtonText: {
+    ...typography.label,
+    fontSize: 15,
+    color: colors.onPrimary,
+  },
+  darkButtonText: {
+    ...typography.label,
+    fontSize: 15,
+    color: colors.text,
+  },
+  phoneButtonText: {
+    ...typography.label,
+    fontFamily: fonts.bold,
+    fontSize: 15,
+    color: colors.primary,
+  },
+  socialIcon: {
+    width: 26,
+    height: 26,
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: colors.primarySoft,
+  },
+  dividerText: {
+    ...typography.label,
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.muted,
+  },
+  feedbackSlot: {
+    minHeight: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  feedbackText: {
+    ...typography.label,
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.muted,
+    textAlign: 'center',
+  },
+  footer: {
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  secondaryLink: {
+    minHeight: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: spacing.sm,
+  },
+  secondaryLinkText: {
+    ...typography.label,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    color: colors.muted,
+    textAlign: 'center',
+  },
+  secondaryLinkStrong: {
+    fontFamily: fonts.bold,
+    color: colors.primary,
+  },
+  backLinkText: {
+    ...typography.label,
+    fontSize: 14,
+    color: colors.danger,
+    textAlign: 'center',
+  },
+  termsText: {
+    ...typography.label,
+    fontFamily: fonts.regular,
+    fontSize: 12.5,
+    lineHeight: 19,
+    color: colors.muted,
+    textAlign: 'center',
+  },
+  termsLink: {
+    color: colors.danger,
+    textDecorationLine: 'underline',
+  },
+});

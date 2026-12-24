@@ -21,3 +21,5 @@ Thumbs.db
 
 # Local backup of the original standalone frontend repository
 /.frontend-git-backup/
+# Test coverage reports
+coverage/

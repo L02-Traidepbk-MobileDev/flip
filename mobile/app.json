@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "Flip local",
+    "slug": "flip-local",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.traidepbk.flip"
+    },
+    "android": {
+      "package": "com.traidepbk.flip",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Flip cần quyền vị trí để xác minh địa điểm check-in quanh bạn."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Flip cần quyền camera để chụp khoảnh khắc check-in."
+        }
+      ],
+      "expo-image-picker",
+      "expo-font"
+    ]
+  }
+}
