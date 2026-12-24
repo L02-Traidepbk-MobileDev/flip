@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ProtectedImage } from '../../components/ProtectedImage';
+import { getAvatarInitial, UserAvatar } from '../../components/UserAvatar';
 import type { ScreenProps } from '../../navigation/types';
 import { ApiError, getMatchesApi, type MatchSummary } from '../../services/api';
 import { useSession } from '../../services/session';
@@ -136,12 +136,21 @@ export function ChatListScreen({ route, navigation }: ScreenProps<'ChatList'>) {
             <Ionicons color={colors.text} name="search-outline" size={18} />
           </Pressable>
           <Pressable
-            accessibilityLabel="Làm mới danh sách"
+            accessibilityLabel="Hồ sơ cá nhân"
             accessibilityRole="button"
-            onPress={() => void loadMatches(true)}
-            style={({ pressed }) => [chatStyles.headerMoreBtn, pressed && chatStyles.pressed]}
+            onPress={() => navigation.navigate('Profile')}
+            style={({ pressed }) => [
+              chatStyles.headerSearchBtn,
+              { overflow: 'hidden', borderWidth: 1.5, borderColor: colors.primary },
+              pressed && chatStyles.pressed,
+            ]}
           >
-            <Ionicons color={colors.text} name="ellipsis-vertical" size={18} />
+            <UserAvatar
+              name={session?.user?.displayName ?? session?.account}
+              size={34}
+              token={token}
+              uri={session?.user?.avatarUrl}
+            />
           </Pressable>
         </View>
       }
@@ -212,7 +221,7 @@ export function ChatListScreen({ route, navigation }: ScreenProps<'ChatList'>) {
           {!!statusNotice && <Text style={chatStyles.noticeBanner}>{statusNotice}</Text>}
           {filteredThreads.map((thread) => {
             const partnerName = thread.partner.displayName;
-            const initial = partnerName.charAt(0).toUpperCase() || '?';
+            const initial = getAvatarInitial(partnerName);
             const preview = thread.lastMessage?.content || 'Đã Match · Bắt đầu trò chuyện ngay';
             const timeText = formatRelativeTime(thread.lastMessage?.createdAt ?? thread.createdAt);
 
@@ -230,17 +239,13 @@ export function ChatListScreen({ route, navigation }: ScreenProps<'ChatList'>) {
                 }
                 style={({ pressed }) => [chatStyles.threadRow, pressed && chatStyles.pressed]}
               >
-                <View style={chatStyles.avatarCircle}>
-                  {thread.partner.avatarUrl ? (
-                    <ProtectedImage
-                      resizeMode="cover"
-                      style={{ width: 42, height: 42, borderRadius: 21 }}
-                      token={token}
-                      uri={thread.partner.avatarUrl}
-                    />
-                  ) : (
-                    <Text style={chatStyles.avatarLetter}>{initial}</Text>
-                  )}
+                <View style={[chatStyles.avatarCircle, { overflow: 'hidden' }]}>
+                  <UserAvatar
+                    name={partnerName}
+                    size={42}
+                    token={token}
+                    uri={thread.partner.avatarUrl}
+                  />
                 </View>
                 <View style={chatStyles.threadBody}>
                   <View style={chatStyles.threadTop}>

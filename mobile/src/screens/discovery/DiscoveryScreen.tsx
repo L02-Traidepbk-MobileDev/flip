@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Animated, PanResponder, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Modal, PanResponder, Pressable, Text, View } from 'react-native';
 import { ProtectedImage } from '../../components/ProtectedImage';
 import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
@@ -10,6 +10,7 @@ import {
   createIdempotencyKey,
   getCurrentCheckinApi,
   getDiscoveryDeckApi,
+  type MomentReportReason,
   reactToMomentApi,
   reportMomentApi,
 } from '../../services/api';
@@ -49,6 +50,12 @@ const SUGGESTED_CATEGORIES: { key: string; label: string; icon: 'cafe-outline' |
   { key: 'campus', label: 'Trong trường', icon: 'business-outline' },
 ];
 
+const REPORT_REASONS: { key: MomentReportReason; label: string }[] = [
+  { key: 'inappropriate', label: 'Nội dung không phù hợp' },
+  { key: 'harassment', label: 'Quấy rối hoặc thiếu tôn trọng' },
+  { key: 'spam', label: 'Spam / quảng cáo' },
+];
+
 function formatRemainingTime(expiresAtIso?: string, fallback?: string): string {
   if (!expiresAtIso) return fallback ?? '';
   const diffMs = new Date(expiresAtIso).getTime() - Date.now();
@@ -80,6 +87,10 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   const [unavailable, setUnavailable] = useState(paramUnavailable);
   const [activeVenueLabel, setActiveVenueLabel] = useState(venueName);
   const [notice, setNotice] = useState('');
+  const [reportSheetOpen, setReportSheetOpen] = useState(false);
+  const [selectedReason, setSelectedReason] = useState<MomentReportReason | null>(null);
+  const [reportConfirmOpen, setReportConfirmOpen] = useState(false);
+  const [reportSuccessOpen, setReportSuccessOpen] = useState(false);
   const swipeX = useRef(new Animated.Value(0)).current;
 
   const swipeRotate = swipeX.interpolate({
@@ -280,16 +291,33 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
     void loadMoreIfNeeded(nextIdx);
   }
 
-  async function handleReport() {
-    if (!currentMoment || reacting || !session?.token) return;
+  function openReportSheet() {
+    if (!currentMoment || reacting) return;
+    setSelectedReason(null);
+    setNotice('');
+    setReportSheetOpen(true);
+  }
+
+  function requestReportConfirmation() {
+    if (!currentMoment || !selectedReason || reacting) return;
+    setReportSheetOpen(false);
+    setReportConfirmOpen(true);
+  }
+
+  async function handleConfirmReport() {
+    if (!currentMoment || !selectedReason || reacting || !session?.token) return;
     setReacting(true);
     try {
-      await reportMomentApi(session.token, currentMoment.id, 'inappropriate');
+      await reportMomentApi(session.token, currentMoment.id, selectedReason);
+      setReportConfirmOpen(false);
+      setSelectedReason(null);
       const nextIdx = currentIndex + 1;
       setNotice('');
       setCurrentIndex(nextIdx);
       void loadMoreIfNeeded(nextIdx);
+      setReportSuccessOpen(true);
     } catch (error) {
+      setReportConfirmOpen(false);
       if (error instanceof ApiError && error.status === 404) {
         setUnavailable(true);
       } else if (error instanceof ApiError) {
@@ -553,7 +581,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
                 <Pressable
                   accessibilityRole="button"
                   disabled={reacting}
-                  onPress={() => void handleReport()}
+                  onPress={openReportSheet}
                   style={({ pressed }) => [discoveryStyles.actionItem, pressed && checkInSharedStyles.pressed]}
                 >
                   <View style={discoveryStyles.reportCircle}>
@@ -633,6 +661,173 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
           </View>
         )}
       </View>
+
+      <Modal
+        animationType="slide"
+        onRequestClose={() => {
+          if (!reacting) setReportSheetOpen(false);
+        }}
+        transparent
+        visible={reportSheetOpen}
+      >
+        <Pressable
+          onPress={() => {
+            if (!reacting) setReportSheetOpen(false);
+          }}
+          style={discoveryStyles.modalBackdrop}
+        >
+          <Pressable onPress={() => {}} style={discoveryStyles.reportSheet}>
+            <View style={discoveryStyles.sheetHandle} />
+            <Text style={discoveryStyles.reportTitle}>Tại sao bạn muốn báo cáo?</Text>
+
+            {REPORT_REASONS.map((option) => {
+              const selected = selectedReason === option.key;
+              return (
+                <Pressable
+                  key={option.key}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  disabled={reacting}
+                  onPress={() => setSelectedReason(option.key)}
+                  style={({ pressed }) => [
+                    discoveryStyles.reportOptionRow,
+                    selected && discoveryStyles.reportOptionRowSelected,
+                    pressed && checkInSharedStyles.pressed,
+                  ]}
+                >
+                  <View
+                    style={[
+                      discoveryStyles.reportRadioOuter,
+                      selected && discoveryStyles.reportRadioOuterSelected,
+                    ]}
+                  >
+                    {selected && <View style={discoveryStyles.reportRadioInner} />}
+                  </View>
+                  <Text
+                    style={[
+                      discoveryStyles.reportOptionText,
+                      selected && discoveryStyles.reportOptionTextSelected,
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={!selectedReason || reacting}
+              onPress={requestReportConfirmation}
+              style={({ pressed }) => [
+                discoveryStyles.reportSubmitBtn,
+                (!selectedReason || reacting) && discoveryStyles.reportSubmitBtnDisabled,
+                pressed && selectedReason && !reacting && checkInSharedStyles.pressed,
+              ]}
+            >
+              <Text
+                style={[
+                  discoveryStyles.reportSubmitText,
+                  (!selectedReason || reacting) && discoveryStyles.reportSubmitTextDisabled,
+                ]}
+              >
+                {reacting
+                  ? 'Đang gửi báo cáo...'
+                  : selectedReason
+                    ? 'Gửi báo cáo'
+                    : 'Chọn lý do để tiếp tục'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={reacting}
+              onPress={() => setReportSheetOpen(false)}
+              style={({ pressed }) => [discoveryStyles.reportCancelBtn, pressed && checkInSharedStyles.pressed]}
+            >
+              <Text style={discoveryStyles.reportCancelText}>Hủy</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => {
+          if (!reacting) setReportConfirmOpen(false);
+        }}
+        transparent
+        visible={reportConfirmOpen}
+      >
+        <Pressable
+          onPress={() => {
+            if (!reacting) setReportConfirmOpen(false);
+          }}
+          style={discoveryStyles.successBackdrop}
+        >
+          <Pressable onPress={() => {}} style={discoveryStyles.successCard}>
+            <View style={[discoveryStyles.successIconCircle, { backgroundColor: '#FFF0F5' }]}>
+              <Ionicons color={colors.primary} name="flag-outline" size={26} />
+            </View>
+            <Text style={discoveryStyles.successTitle}>Bạn chắc chắn muốn báo cáo?</Text>
+            <Text style={discoveryStyles.successBody}>
+              Khoảnh khắc này sẽ bị ẩn khỏi màn hình của bạn và được gửi tới hệ thống kiểm duyệt.
+            </Text>
+            <View style={discoveryStyles.confirmBtnRow}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={reacting}
+                onPress={() => setReportConfirmOpen(false)}
+                style={({ pressed }) => [discoveryStyles.confirmCancelBtn, pressed && checkInSharedStyles.pressed]}
+              >
+                <Text style={discoveryStyles.confirmCancelText}>Hủy</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={reacting}
+                onPress={() => void handleConfirmReport()}
+                style={({ pressed }) => [
+                  discoveryStyles.confirmActionBtn,
+                  (pressed || reacting) && checkInSharedStyles.pressed,
+                ]}
+              >
+                <Text style={discoveryStyles.confirmActionText}>
+                  {reacting ? 'Đang gửi...' : 'Xác nhận'}
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setReportSuccessOpen(false)}
+        transparent
+        visible={reportSuccessOpen}
+      >
+        <Pressable
+          onPress={() => setReportSuccessOpen(false)}
+          style={discoveryStyles.successBackdrop}
+        >
+          <Pressable onPress={() => {}} style={discoveryStyles.successCard}>
+            <View style={discoveryStyles.successIconCircle}>
+              <Ionicons color={colors.success} name="checkmark-circle" size={30} />
+            </View>
+            <Text style={discoveryStyles.successTitle}>Đã gửi báo cáo thành công</Text>
+            <Text style={discoveryStyles.successBody}>
+              Cảm ơn bạn đã góp phần giữ cộng đồng Flip an toàn. Khoảnh khắc này đã được ẩn khỏi màn hình của bạn.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setReportSuccessOpen(false)}
+              style={({ pressed }) => [discoveryStyles.successBtn, pressed && checkInSharedStyles.pressed]}
+            >
+              <Text style={discoveryStyles.successBtnText}>Đã hiểu</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </CheckInScaffold>
   );
 }

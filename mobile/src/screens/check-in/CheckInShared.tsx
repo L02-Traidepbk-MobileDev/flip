@@ -1,9 +1,11 @@
-import { useCallback, useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { Pressable, Text, View } from 'react-native';
+import { Animated, Dimensions, Easing, Pressable, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { UserAvatar } from '../../components/UserAvatar';
+import { consumeTabTransitionDirection, setTabTransition } from '../../navigation/tabTransition';
 import type { RootStackParamList } from '../../navigation/types';
 import { getUnreadNotificationCountApi } from '../../services/api';
 import { type ActiveCheckinVenue, useSession } from '../../services/session';
@@ -35,6 +37,10 @@ export function CheckInHeader({
   onPressProfile?: () => void;
   rightSlot?: ReactNode;
 }) {
+  const { session } = useSession();
+  const avatarUri = session?.user?.avatarUrl ?? null;
+  const displayName = session?.user?.displayName ?? session?.account ?? '';
+
   return (
     <View style={checkInSharedStyles.header}>
       <View style={checkInSharedStyles.headerLeft}>
@@ -57,9 +63,18 @@ export function CheckInHeader({
           accessibilityLabel="Hồ sơ cá nhân"
           accessibilityRole="button"
           onPress={onPressProfile}
-          style={({ pressed }) => [checkInSharedStyles.avatarButton, pressed && checkInSharedStyles.pressed]}
+          style={({ pressed }) => [
+            checkInSharedStyles.avatarButton,
+            { overflow: 'hidden' },
+            pressed && checkInSharedStyles.pressed,
+          ]}
         >
-          <Ionicons color={colors.primary} name="person-outline" size={18} />
+          <UserAvatar
+            name={displayName}
+            size={34}
+            token={session?.token}
+            uri={avatarUri}
+          />
         </Pressable>
       )}
     </View>
@@ -155,6 +170,20 @@ export function CheckInScaffold({
   const insets = useSafeAreaInsets();
   const [tabNotice, setTabNotice] = useState('');
   const unreadCount = useUnreadNotificationCount(session?.token);
+  const slideX = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const dir = consumeTabTransitionDirection();
+    if (dir === 0) return;
+    const distance = Math.min(Dimensions.get('window').width * 0.35, 140);
+    slideX.setValue(dir * distance);
+    Animated.timing(slideX, {
+      toValue: 0,
+      duration: 210,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [slideX]);
 
   function handleTabPress(tabKey: 'check-in' | 'discovery' | 'chat' | 'notifications', label: string) {
     if (tabKey === activeTab) {
@@ -165,30 +194,31 @@ export function CheckInScaffold({
       onSelectTab(tabKey);
       return;
     }
+    setTabTransition(activeTab, tabKey);
     const routeNames = navigation.getState().routeNames;
     if (tabKey === 'check-in') {
       if (activeCheckin && routeNames.includes('CheckedIn')) {
-        navigation.navigate('CheckedIn', {
+        navigation.replace('CheckedIn', {
           ...activeCheckin.venue,
           momentCount: activeCheckin.momentCount,
         });
         return;
       }
       if (routeNames.includes('CheckInHome')) {
-        navigation.navigate('CheckInHome');
+        navigation.replace('CheckInHome');
         return;
       }
     }
     if (tabKey === 'discovery' && routeNames.includes('Discovery')) {
-      navigation.navigate('Discovery');
+      navigation.replace('Discovery');
       return;
     }
     if (tabKey === 'chat' && routeNames.includes('ChatList')) {
-      navigation.navigate('ChatList');
+      navigation.replace('ChatList');
       return;
     }
     if (tabKey === 'notifications' && routeNames.includes('Notifications')) {
-      navigation.navigate('Notifications');
+      navigation.replace('Notifications');
       return;
     }
     setTabNotice(`Mục "${label}" sẽ được kết nối ở bước tiếp theo.`);
@@ -204,7 +234,7 @@ export function CheckInScaffold({
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={checkInSharedStyles.shell}>
-      <View style={checkInSharedStyles.body}>
+      <Animated.View style={[checkInSharedStyles.body, { transform: [{ translateX: slideX }] }]}>
         <CheckInHeader
           title={title}
           onBack={onBack}
@@ -213,7 +243,7 @@ export function CheckInScaffold({
         />
         {headerRightExtra}
         {children}
-      </View>
+      </Animated.View>
 
       {!!tabNotice && <Text style={checkInSharedStyles.tabNotice}>{tabNotice}</Text>}
 

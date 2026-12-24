@@ -109,7 +109,7 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
   }
 
   return (
-    <CheckInScaffold activeTab="check-in">
+    <CheckInScaffold activeTab="check-in" title="Check-in">
       <View style={checkInScreenStyles.checkedInBody}>
         <View style={checkInScreenStyles.checkedInMapWrap}>
           <CheckInMapPreview

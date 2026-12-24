@@ -61,21 +61,49 @@ const EXPIRED_LOOKBACK = "24 hours";
  * run on every load and from two requests at once.
  */
 export async function createExpiredMomentNotifications(userId: string) {
-  await getDatabasePool().query(
-    `INSERT INTO notifications (user_id, type, text, check_in_id, moment_id, created_at)
-     SELECT m.user_id, 'MOMENT_EXPIRED',
-            LEFT('Khoảnh khắc của bạn tại ' || l.name || ' đã hết hạn sau 2 giờ.', 255),
-            m.check_in_id, m.moment_id, m.expires_at
-       FROM moments m
-       JOIN check_ins c ON c.check_in_id = m.check_in_id
-       JOIN locations l ON l.location_id = c.location_id
-      WHERE m.user_id = $1
-        AND m.status = 'ACTIVE'
-        AND m.expires_at <= NOW()
-        AND m.expires_at > NOW() - INTERVAL '${EXPIRED_LOOKBACK}'
-     ON CONFLICT (user_id, moment_id) WHERE type = 'MOMENT_EXPIRED' DO NOTHING`,
-    [userId],
-  );
+  const pool = getDatabasePool();
+  try {
+    await pool.query(
+      `INSERT INTO notifications (user_id, type, text, check_in_id, moment_id, created_at)
+       SELECT m.user_id, 'MOMENT_EXPIRED',
+              LEFT('Khoảnh khắc của bạn tại ' || l.name || ' đã hết hạn sau 2 giờ.', 255),
+              m.check_in_id, m.moment_id, m.expires_at
+         FROM moments m
+         JOIN check_ins c ON c.check_in_id = m.check_in_id
+         JOIN locations l ON l.location_id = c.location_id
+        WHERE m.user_id = $1
+          AND m.status = 'ACTIVE'
+          AND m.expires_at <= NOW()
+          AND m.expires_at > NOW() - INTERVAL '${EXPIRED_LOOKBACK}'
+       ON CONFLICT (user_id, moment_id) WHERE type = 'MOMENT_EXPIRED' DO NOTHING`,
+      [userId],
+    );
+  } catch (err) {
+    // Fallback when migration 003 unique index has not been applied yet (PostgreSQL 42P10).
+    if ((err as { code?: string })?.code !== "42P10") {
+      throw err;
+    }
+    await pool.query(
+      `INSERT INTO notifications (user_id, type, text, check_in_id, moment_id, created_at)
+       SELECT m.user_id, 'MOMENT_EXPIRED',
+              LEFT('Khoảnh khắc của bạn tại ' || l.name || ' đã hết hạn sau 2 giờ.', 255),
+              m.check_in_id, m.moment_id, m.expires_at
+         FROM moments m
+         JOIN check_ins c ON c.check_in_id = m.check_in_id
+         JOIN locations l ON l.location_id = c.location_id
+        WHERE m.user_id = $1
+          AND m.status = 'ACTIVE'
+          AND m.expires_at <= NOW()
+          AND m.expires_at > NOW() - INTERVAL '${EXPIRED_LOOKBACK}'
+          AND NOT EXISTS (
+            SELECT 1 FROM notifications n
+             WHERE n.user_id = m.user_id
+               AND n.moment_id = m.moment_id
+               AND n.type = 'MOMENT_EXPIRED'
+          )`,
+      [userId],
+    );
+  }
 }
 
 /**

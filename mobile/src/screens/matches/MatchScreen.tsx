@@ -1,26 +1,23 @@
-import { Ionicons } from '@expo/vector-icons';
 import { Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ProtectedImage } from '../../components/ProtectedImage';
+import { getAvatarInitial } from '../../components/UserAvatar';
 import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
 import { useSession } from '../../services/session';
-import { colors } from '../../theme/tokens';
+import { colors, fonts } from '../../theme/tokens';
 import { matchStyles } from './MatchScreen.styles';
 
 function AvatarPlaceholder({ label, tintBg }: { label: string; tintBg: string }) {
-  const initial = label.trim().charAt(0).toUpperCase();
+  const initial = getAvatarInitial(label);
   return (
     <View
       style={[
         matchStyles.polaroidImage,
-        { backgroundColor: tintBg, alignItems: 'center', justifyContent: 'center', gap: 6 },
+        { backgroundColor: tintBg, alignItems: 'center', justifyContent: 'center' },
       ]}
     >
-      <Ionicons color={colors.primary} name="person" size={38} />
-      {!!initial && (
-        <Text style={{ fontSize: 15, fontWeight: '700', color: colors.primary }}>{initial}</Text>
-      )}
+      <Text style={{ fontFamily: fonts.bold, fontSize: 42, color: colors.primary }}>{initial}</Text>
     </View>
   );
 }

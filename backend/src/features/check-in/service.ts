@@ -25,6 +25,8 @@ type EndReason = "CANCELLED" | "SWITCHED" | "NO_VALID_MOMENT" | "RESTRICTED";
 const CHECKIN_SELECT = `
   SELECT c.check_in_id, c.started_at, c.location_id,
          l.name AS location_name, l.category AS location_category,
+         l.latitude::double precision AS location_latitude,
+         l.longitude::double precision AS location_longitude,
          (SELECT count(*) FROM moments m
            WHERE m.check_in_id = c.check_in_id
              AND m.status = 'ACTIVE' AND m.expires_at > NOW()) AS active_moment_count
@@ -33,7 +35,9 @@ const CHECKIN_SELECT = `
 
 const MOMENT_SELECT = `
   SELECT m.moment_id, m.image_url, m.caption, m.status, m.published_at, m.expires_at,
-         l.location_id, l.name AS location_name, l.category AS location_category
+         l.location_id, l.name AS location_name, l.category AS location_category,
+         l.latitude::double precision AS location_latitude,
+         l.longitude::double precision AS location_longitude
   FROM moments m
   JOIN check_ins c ON c.check_in_id = m.check_in_id
   JOIN locations l ON l.location_id = c.location_id`;
@@ -106,6 +110,8 @@ export type VenueSuggestionRow = {
   location_id: string;
   location_name: string;
   location_category: string;
+  location_latitude: number;
+  location_longitude: number;
   distance: number;
 };
 
@@ -127,6 +133,8 @@ async function queryNearbyVenuesFromDb(params: {
   const { rows } = await getDatabasePool().query<VenueSuggestionRow>(
     `SELECT * FROM (
        SELECT l.location_id, l.name AS location_name, l.category AS location_category,
+              l.latitude::double precision AS location_latitude,
+              l.longitude::double precision AS location_longitude,
               l.radius_meters, ${sqlDistanceMeters("l.latitude", "l.longitude", "$1", "$2")} AS distance
        FROM locations l
        WHERE l.is_active

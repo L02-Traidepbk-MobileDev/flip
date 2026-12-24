@@ -2,6 +2,7 @@ import { type ComponentProps, useCallback, useMemo, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { ActivityIndicator, Pressable, RefreshControl, SectionList, Text, View } from 'react-native';
+import { UserAvatar } from '../../components/UserAvatar';
 import type { ScreenProps } from '../../navigation/types';
 import {
   ApiError,
@@ -65,7 +66,6 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
-  const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [markingAll, setMarkingAll] = useState(false);
   const hasUnread = items.some((item) => !item.readAt);
@@ -75,13 +75,12 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
       if (!token) return;
       if (mode === 'refresh') setRefreshing(true);
       else setLoading(true);
-      setError('');
       try {
         const res = await getNotificationsApi(token);
         setItems(res.data);
         setNextCursor(res.page.hasMore ? res.page.nextCursor : null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Không tải được thông báo.');
+      } catch {
+        setItems((prev) => prev);
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -223,10 +222,21 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
     );
   }
 
-  let empty: string | null = null;
-  if (!token) empty = 'Đăng nhập để xem thông báo.';
-  else if (error) empty = error;
-  else if (!loading) empty = 'Chưa có thông báo nào.';
+  const emptyComponent = !loading ? (
+    <View style={notificationsStyles.emptyWrap}>
+      <View style={notificationsStyles.emptyIconCircle}>
+        <Ionicons color={colors.primary} name="notifications-outline" size={28} />
+      </View>
+      <Text style={notificationsStyles.emptyTitle}>
+        {!token ? 'Đăng nhập để xem thông báo' : 'Bạn chưa có thông báo nào mới'}
+      </Text>
+      <Text style={notificationsStyles.emptyText}>
+        {!token
+          ? 'Đăng nhập tài khoản Flip để nhận cập nhật về lượt Like, Match và tin nhắn.'
+          : 'Khi có người Like Moment, Match hoặc nhắn tin, thông báo sẽ hiển thị tại đây.'}
+      </Text>
+    </View>
+  ) : undefined;
 
   return (
     <CheckInScaffold
@@ -239,20 +249,26 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
             disabled={markingAll || !hasUnread}
             onPress={() => void handleMarkAllRead()}
             style={({ pressed }) => [
-              notificationsStyles.headerActionCircle,
+              notificationsStyles.headerReadAllPill,
               (!hasUnread || markingAll) && { opacity: 0.45 },
               pressed && checkInSharedStyles.pressed,
             ]}
           >
-            <Ionicons color={colors.text} name="checkbox-outline" size={18} />
+            <Ionicons color={colors.primary} name="checkmark-done" size={15} />
+            <Text style={notificationsStyles.headerReadAllText}>Đọc hết</Text>
           </Pressable>
           <Pressable
-            accessibilityLabel="Làm mới thông báo"
+            accessibilityLabel="Hồ sơ cá nhân"
             accessibilityRole="button"
-            onPress={() => void loadFirstPage('refresh')}
-            style={({ pressed }) => [notificationsStyles.headerMoreBtn, pressed && checkInSharedStyles.pressed]}
+            onPress={() => navigation.navigate('Profile')}
+            style={({ pressed }) => [notificationsStyles.headerAvatarBtn, pressed && checkInSharedStyles.pressed]}
           >
-            <Ionicons color={colors.text} name="ellipsis-vertical" size={18} />
+            <UserAvatar
+              name={session?.user?.displayName ?? session?.account}
+              size={34}
+              token={token}
+              uri={session?.user?.avatarUrl}
+            />
           </Pressable>
         </View>
       }
@@ -265,7 +281,7 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
         <SectionList
           contentContainerStyle={notificationsStyles.listContent}
           keyExtractor={(item) => item.id}
-          ListEmptyComponent={empty ? <Text style={notificationsStyles.emptyText}>{empty}</Text> : undefined}
+          ListEmptyComponent={emptyComponent}
           ListFooterComponent={
             loadingMore ? <ActivityIndicator color={colors.primary} style={notificationsStyles.loader} /> : undefined
           }

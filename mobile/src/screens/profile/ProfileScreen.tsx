@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { Pressable, ScrollView, Text, View } from 'react-native';
-import { ProtectedImage } from '../../components/ProtectedImage';
+import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { UserAvatar } from '../../components/UserAvatar';
 import type { ScreenProps } from '../../navigation/types';
 import {
   cancelCheckinApi,
@@ -18,9 +18,6 @@ import { colors } from '../../theme/tokens';
 import { CheckInScaffold, type CheckInVenue } from '../check-in/CheckInShared';
 import { profileStyles } from './ProfileScreens.styles';
 
-const FALLBACK_AVATAR = require('../../../assets/auth/step3.png');
-const FALLBACK_MOMENT_THUMB = require('../../../assets/auth/step2.png');
-
 export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
   const { session, setSession, activeCheckin, setActiveCheckin } = useSession();
   const sessionRef = useRef(session);
@@ -33,6 +30,7 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
   const [moments, setMoments] = useState<MyMomentItem[]>([]);
   const [cancelling, setCancelling] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [lockedFeature, setLockedFeature] = useState<string | null>(null);
 
   useEffect(() => {
     if (session?.user) {
@@ -141,19 +139,10 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
 
   const activeVenueName = activeCheckin?.venue.fullName || activeCheckin?.venue.name || '';
   const momentCount = moments.length > 0 ? moments.length : activeCheckin?.momentCount ?? 0;
-  const firstMomentThumb = moments[0]?.photoUrl ?? null;
 
   return (
     <CheckInScaffold
-      headerRightSlot={
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => navigation.navigate('EditProfile')}
-          style={({ pressed }) => [profileStyles.headerEditBtn, pressed && profileStyles.pressed]}
-        >
-          <Text style={profileStyles.headerEditText}>Sửa</Text>
-        </Pressable>
-      }
+      hideBottomBar
       onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
       title="Hồ sơ"
     >
@@ -162,122 +151,216 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
         showsVerticalScrollIndicator={false}
       >
         <View style={profileStyles.summaryCard}>
-          <View style={profileStyles.avatarRing}>
-            <ProtectedImage
-              fallbackSource={FALLBACK_AVATAR}
-              resizeMode="cover"
-              style={profileStyles.avatarImage}
-              token={session?.token}
-              uri={avatarUri}
-            />
-          </View>
-          <View style={profileStyles.summaryTextWrap}>
-            <Text numberOfLines={1} style={profileStyles.displayNameText}>
-              {displayName}
-            </Text>
-            {interests.length > 0 && (
-              <Text numberOfLines={2} style={profileStyles.interestsLine}>
-                {interests.join(' · ')}
+          <View style={profileStyles.summaryTopRow}>
+            <View style={profileStyles.avatarRing}>
+              <UserAvatar
+                name={displayName}
+                size={54}
+                token={session?.token}
+                uri={avatarUri}
+              />
+            </View>
+            <View style={profileStyles.summaryTextWrap}>
+              <Text numberOfLines={1} style={profileStyles.displayNameText}>
+                {displayName}
               </Text>
-            )}
-          </View>
-        </View>
-
-        <Text style={profileStyles.sectionHeading}>CHECK-IN HIỆN TẠI</Text>
-
-        {activeCheckin ? (
-          <View style={profileStyles.activeCheckinCard}>
-            <View style={profileStyles.activeCheckinTop}>
-              <View style={profileStyles.activeBadgeRow}>
-                <View style={profileStyles.activeDot} />
-                <Text style={profileStyles.activeBadgeText}>CHECK-IN ĐANG HOẠT ĐỘNG</Text>
-              </View>
-              <Pressable
-                accessibilityLabel="Kết thúc check-in"
-                accessibilityRole="button"
-                disabled={cancelling}
-                onPress={() => void handleCancelCheckin()}
-                style={({ pressed }) => [
-                  profileStyles.cancelIconBtn,
-                  (pressed || cancelling) && profileStyles.pressed,
-                ]}
-              >
-                <Ionicons color={colors.muted} name="close" size={18} />
-              </Pressable>
-            </View>
-
-            <Text style={profileStyles.activeVenueName}>{activeVenueName}</Text>
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => navigation.navigate('MyMoments')}
-              style={({ pressed }) => [profileStyles.momentSummaryRow, pressed && profileStyles.pressed]}
-            >
-              <View style={profileStyles.momentSummaryLeft}>
-                <View style={profileStyles.miniThumb}>
-                  <ProtectedImage
-                    fallbackSource={FALLBACK_MOMENT_THUMB}
-                    resizeMode="cover"
-                    style={profileStyles.miniThumbImage}
-                    token={session?.token}
-                    uri={firstMomentThumb}
-                  />
-                </View>
-                <Text style={profileStyles.momentSummaryText}>{momentCount} Moment</Text>
-              </View>
-              <Ionicons color={colors.primary} name="chevron-forward" size={18} />
-            </Pressable>
-          </View>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => navigation.navigate('LocationVerification')}
-            style={({ pressed }) => [profileStyles.emptyCheckinCard, pressed && profileStyles.pressed]}
-          >
-            <View style={profileStyles.menuLeft}>
-              <View style={profileStyles.menuIconBadge}>
-                <Ionicons color={colors.primary} name="location-outline" size={18} />
-              </View>
-              <View>
-                <Text style={profileStyles.menuTitle}>Bạn chưa check-in</Text>
-                <Text style={{ fontSize: 12, color: colors.muted }}>
-                  Chạm để chọn địa điểm gần bạn
+              {interests.length > 0 && (
+                <Text numberOfLines={2} style={profileStyles.interestsLine}>
+                  {interests.join(' · ')}
                 </Text>
-              </View>
+              )}
             </View>
-            <Ionicons color={colors.primary} name="chevron-forward" size={18} />
-          </Pressable>
-        )}
-
-        <Text style={profileStyles.sectionHeading}>TÀI KHOẢN & QUYỀN RIÊNG TƯ</Text>
-
-        <View style={profileStyles.menuGroup}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => navigation.navigate('PrivacySafety')}
-            style={({ pressed }) => [profileStyles.menuRow, pressed && profileStyles.pressed]}
-          >
-            <View style={profileStyles.menuLeft}>
-              <View style={profileStyles.menuIconBadge}>
-                <Ionicons color={colors.primary} name="shield-checkmark-outline" size={18} />
-              </View>
-              <Text style={profileStyles.menuTitle}>Quyền riêng tư & an toàn</Text>
-            </View>
-            <Ionicons color={colors.primary} name="chevron-forward" size={18} />
-          </Pressable>
+          </View>
 
           <Pressable
             accessibilityRole="button"
             onPress={() => navigation.navigate('EditProfile')}
-            style={({ pressed }) => [profileStyles.menuRow, pressed && profileStyles.pressed]}
+            style={({ pressed }) => [profileStyles.editProfileOutlineBtn, pressed && profileStyles.pressed]}
           >
-            <View style={profileStyles.menuLeft}>
-              <View style={profileStyles.menuIconBadge}>
-                <Ionicons color={colors.primary} name="create-outline" size={18} />
-              </View>
-              <Text style={profileStyles.menuTitle}>Chỉnh sửa hồ sơ</Text>
+            <Ionicons color={colors.primary} name="pencil-outline" size={15} />
+            <Text style={profileStyles.editProfileOutlineText}>Chỉnh sửa hồ sơ</Text>
+          </Pressable>
+        </View>
+
+        <Text style={profileStyles.sectionHeading}>HOẠT ĐỘNG CỦA BẠN</Text>
+        <View style={profileStyles.sectionCard}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              if (activeCheckin) {
+                navigation.navigate('CheckedIn', {
+                  ...activeCheckin.venue,
+                  momentCount,
+                });
+              } else {
+                navigation.navigate('LocationVerification');
+              }
+            }}
+            style={({ pressed }) => [profileStyles.sectionRow, pressed && profileStyles.pressed]}
+          >
+            <View style={profileStyles.sectionIconBox}>
+              <Ionicons color={colors.primary} name="location-outline" size={19} />
             </View>
-            <Ionicons color={colors.primary} name="chevron-forward" size={18} />
+            <View style={profileStyles.sectionTextGroup}>
+              <Text style={profileStyles.menuTitle}>Check-in hiện tại</Text>
+              <Text numberOfLines={1} style={profileStyles.sectionSubtitle}>
+                {activeCheckin ? activeVenueName : 'Bạn chưa check-in'}
+              </Text>
+            </View>
+            <View style={profileStyles.sectionRightGroup}>
+              {activeCheckin && (
+                <Pressable
+                  accessibilityLabel="Kết thúc check-in"
+                  accessibilityRole="button"
+                  disabled={cancelling}
+                  onPress={() => void handleCancelCheckin()}
+                  style={({ pressed }) => [
+                    profileStyles.cancelIconBtn,
+                    (pressed || cancelling) && profileStyles.pressed,
+                  ]}
+                >
+                  <Ionicons color={colors.muted} name="close" size={17} />
+                </Pressable>
+              )}
+              <Ionicons color={colors.muted} name="chevron-forward" size={17} />
+            </View>
+          </Pressable>
+
+          <View style={profileStyles.sectionDivider} />
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => navigation.navigate('MyMoments')}
+            style={({ pressed }) => [profileStyles.sectionRow, pressed && profileStyles.pressed]}
+          >
+            <View style={profileStyles.sectionIconBox}>
+              <Ionicons color={colors.primary} name="images-outline" size={19} />
+            </View>
+            <View style={profileStyles.sectionTextGroup}>
+              <Text style={profileStyles.menuTitle}>Lịch sử Moment</Text>
+              {momentCount > 0 && (
+                <Text style={profileStyles.sectionSubtitle}>{momentCount} Moment đang hiển thị</Text>
+              )}
+            </View>
+            <Ionicons color={colors.muted} name="chevron-forward" size={17} />
+          </Pressable>
+        </View>
+
+        <Text style={profileStyles.sectionHeading}>CÀI ĐẶT</Text>
+        <View style={profileStyles.sectionCard}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setLockedFeature('Cài đặt thông báo')}
+            style={({ pressed }) => [profileStyles.sectionRow, pressed && profileStyles.pressed]}
+          >
+            <View style={profileStyles.sectionIconBox}>
+              <Ionicons color={colors.primary} name="notifications-outline" size={19} />
+            </View>
+            <View style={profileStyles.sectionTextGroup}>
+              <Text style={profileStyles.menuTitle}>Thông báo</Text>
+            </View>
+            <View style={profileStyles.sectionRightGroup}>
+              <View style={profileStyles.comingSoonBadge}>
+                <Text style={profileStyles.comingSoonBadgeText}>Sắp ra mắt</Text>
+              </View>
+              <Ionicons color={colors.muted} name="lock-closed-outline" size={15} />
+            </View>
+          </Pressable>
+
+          <View style={profileStyles.sectionDivider} />
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => navigation.navigate('PrivacySafety')}
+            style={({ pressed }) => [profileStyles.sectionRow, pressed && profileStyles.pressed]}
+          >
+            <View style={profileStyles.sectionIconBox}>
+              <Ionicons color={colors.primary} name="shield-checkmark-outline" size={19} />
+            </View>
+            <View style={profileStyles.sectionTextGroup}>
+              <Text style={profileStyles.menuTitle}>Quyền riêng tư & an toàn</Text>
+            </View>
+            <Ionicons color={colors.muted} name="chevron-forward" size={17} />
+          </Pressable>
+
+          <View style={profileStyles.sectionDivider} />
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setLockedFeature('Quản lý tài khoản')}
+            style={({ pressed }) => [profileStyles.sectionRow, pressed && profileStyles.pressed]}
+          >
+            <View style={profileStyles.sectionIconBox}>
+              <Ionicons color={colors.primary} name="person-outline" size={19} />
+            </View>
+            <View style={profileStyles.sectionTextGroup}>
+              <Text style={profileStyles.menuTitle}>Quản lý tài khoản</Text>
+            </View>
+            <View style={profileStyles.sectionRightGroup}>
+              <View style={profileStyles.comingSoonBadge}>
+                <Text style={profileStyles.comingSoonBadgeText}>Sắp ra mắt</Text>
+              </View>
+              <Ionicons color={colors.muted} name="lock-closed-outline" size={15} />
+            </View>
+          </Pressable>
+        </View>
+
+        <Text style={profileStyles.sectionHeading}>HỖ TRỢ & THÔNG TIN</Text>
+        <View style={profileStyles.sectionCard}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => navigation.navigate('HowItWorks')}
+            style={({ pressed }) => [profileStyles.sectionRow, pressed && profileStyles.pressed]}
+          >
+            <View style={profileStyles.sectionIconBox}>
+              <Ionicons color={colors.primary} name="book-outline" size={19} />
+            </View>
+            <View style={profileStyles.sectionTextGroup}>
+              <Text style={profileStyles.menuTitle}>Hướng dẫn sử dụng</Text>
+            </View>
+            <Ionicons color={colors.muted} name="chevron-forward" size={17} />
+          </Pressable>
+
+          <View style={profileStyles.sectionDivider} />
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setLockedFeature('Trợ giúp & phản hồi')}
+            style={({ pressed }) => [profileStyles.sectionRow, pressed && profileStyles.pressed]}
+          >
+            <View style={profileStyles.sectionIconBox}>
+              <Ionicons color={colors.primary} name="help-circle-outline" size={19} />
+            </View>
+            <View style={profileStyles.sectionTextGroup}>
+              <Text style={profileStyles.menuTitle}>Trợ giúp & phản hồi</Text>
+            </View>
+            <View style={profileStyles.sectionRightGroup}>
+              <View style={profileStyles.comingSoonBadge}>
+                <Text style={profileStyles.comingSoonBadgeText}>Sắp ra mắt</Text>
+              </View>
+              <Ionicons color={colors.muted} name="lock-closed-outline" size={15} />
+            </View>
+          </Pressable>
+
+          <View style={profileStyles.sectionDivider} />
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setLockedFeature('Về Flip')}
+            style={({ pressed }) => [profileStyles.sectionRow, pressed && profileStyles.pressed]}
+          >
+            <View style={profileStyles.sectionIconBox}>
+              <Ionicons color={colors.primary} name="information-circle-outline" size={19} />
+            </View>
+            <View style={profileStyles.sectionTextGroup}>
+              <Text style={profileStyles.menuTitle}>Về Flip</Text>
+            </View>
+            <View style={profileStyles.sectionRightGroup}>
+              <View style={profileStyles.comingSoonBadge}>
+                <Text style={profileStyles.comingSoonBadgeText}>Sắp ra mắt</Text>
+              </View>
+              <Ionicons color={colors.muted} name="lock-closed-outline" size={15} />
+            </View>
           </Pressable>
         </View>
 
@@ -292,6 +375,32 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
           </Text>
         </Pressable>
       </ScrollView>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setLockedFeature(null)}
+        transparent
+        visible={lockedFeature !== null}
+      >
+        <Pressable onPress={() => setLockedFeature(null)} style={profileStyles.popupBackdrop}>
+          <Pressable onPress={() => {}} style={profileStyles.popupCard}>
+            <View style={profileStyles.popupIconCircle}>
+              <Ionicons color={colors.primary} name="construct-outline" size={24} />
+            </View>
+            <Text style={profileStyles.popupTitle}>{lockedFeature ?? 'Đang mở rộng'}</Text>
+            <Text style={profileStyles.popupMessage}>
+              Tính năng này đang trong quá trình phát triển và mở rộng. Hẹn gặp bạn ở phiên bản tiếp theo nhé!
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setLockedFeature(null)}
+              style={({ pressed }) => [profileStyles.popupBtn, pressed && profileStyles.pressed]}
+            >
+              <Text style={profileStyles.popupBtnText}>Đã hiểu</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </CheckInScaffold>
   );
 }

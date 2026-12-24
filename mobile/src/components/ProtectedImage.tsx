@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Image, type ImageProps, type ImageSourcePropType, Platform } from 'react-native';
 import { resolveApiUrl } from '../services/api';
 
 type ProtectedImageProps = Omit<ImageProps, 'source'> & {
   uri?: string | null;
   fallbackSource?: ImageSourcePropType;
+  fallbackElement?: ReactNode;
   token?: string | null;
 };
 
@@ -15,6 +16,7 @@ type ProtectedImageProps = Omit<ImageProps, 'source'> & {
 export function ProtectedImage({
   uri,
   fallbackSource,
+  fallbackElement,
   token,
   ...rest
 }: ProtectedImageProps) {
@@ -70,12 +72,14 @@ export function ProtectedImage({
   }, [resolvedUrl, token]);
 
   if (failed || !resolvedUrl) {
+    if (fallbackElement !== undefined) return <>{fallbackElement}</>;
     return fallbackSource ? <Image {...rest} source={fallbackSource} /> : null;
   }
 
   if (Platform.OS === 'web') {
     const src = webBlobUrl;
     if (!src) {
+      if (fallbackElement !== undefined) return <>{fallbackElement}</>;
       return fallbackSource ? <Image {...rest} source={fallbackSource} /> : null;
     }
     return <Image {...rest} onError={() => setFailed(true)} source={{ uri: src }} />;

@@ -13,14 +13,13 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ProtectedImage } from '../../components/ProtectedImage';
+import { UserAvatar } from '../../components/UserAvatar';
 import type { ScreenProps } from '../../navigation/types';
 import { ApiError, type LocalPhoto, updateMeApi } from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
 import { profileStyles } from './ProfileScreens.styles';
 
-const FALLBACK_AVATAR = require('../../../assets/auth/step3.png');
 const PRESET_INTERESTS = ['Cà phê', 'Nhạc live', 'Du lịch', 'Ảnh film', 'Mèo', 'Chạy bộ'];
 const MAX_INTERESTS = 5;
 const MAX_NAME_CHARS = 30;
@@ -205,10 +204,9 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
                 style={({ pressed }) => [profileStyles.avatarPickerBox, pressed && profileStyles.pressed]}
               >
                 <View style={profileStyles.avatarPickerRing}>
-                  <ProtectedImage
-                    fallbackSource={FALLBACK_AVATAR}
-                    resizeMode="cover"
-                    style={profileStyles.avatarImage}
+                  <UserAvatar
+                    name={displayName || session?.account}
+                    size={92}
                     token={session?.token}
                     uri={avatarUri}
                   />
