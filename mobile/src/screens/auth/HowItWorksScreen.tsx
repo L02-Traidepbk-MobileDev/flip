@@ -37,7 +37,7 @@ const STEPS: {
       { text: 'Đăng ' },
       { text: 'ảnh thật', tone: 'strong' },
       { text: ' với không gian xung quanh. Khoảnh khắc hiển thị trong ' },
-      { text: '3 giờ', tone: 'accent' },
+      { text: '2 giờ', tone: 'accent' },
       { text: '.' },
     ],
     image: require('../../../assets/auth/step3.png'),

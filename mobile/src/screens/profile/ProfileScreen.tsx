@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { confirmAction } from '../../components/confirmAction';
 import { UserAvatar } from '../../components/UserAvatar';
 import type { ScreenProps } from '../../navigation/types';
 import {
@@ -108,8 +109,8 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
       }
       setActiveCheckin(null);
       setMoments([]);
-    } catch {
-      // Keep UI state unchanged if request fails.
+    } catch (err) {
+      Alert.alert('Chưa hủy được check-in', err instanceof Error ? err.message : 'Vui lòng thử lại.');
     } finally {
       setCancelling(false);
     }
@@ -213,7 +214,14 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
                   accessibilityLabel="Kết thúc check-in"
                   accessibilityRole="button"
                   disabled={cancelling}
-                  onPress={() => void handleCancelCheckin()}
+                  onPress={() =>
+                    confirmAction(
+                      'Hủy check-in hiện tại?',
+                      'Các Moment ở đây sẽ bị gỡ. Bạn cần check-in lại để khám phá.',
+                      'Hủy check-in',
+                      () => void handleCancelCheckin(),
+                    )
+                  }
                   style={({ pressed }) => [
                     profileStyles.cancelIconBtn,
                     (pressed || cancelling) && profileStyles.pressed,

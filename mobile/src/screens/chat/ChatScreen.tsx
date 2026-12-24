@@ -8,6 +8,7 @@ import type { ScreenProps } from '../../navigation/types';
 import {
   ApiError,
   blockUserApi,
+  createIdempotencyKey,
   type ChatMessageItem,
   type ChatReportReason,
   getMatchApi,
@@ -91,6 +92,8 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  // Same key when the same draft is sent again after an error, so the server never stores it twice.
+  const pendingSend = useRef<{ content: string; key: string } | null>(null);
 
   const loadConversation = useCallback(
     async (silent = false) => {
@@ -165,7 +168,11 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
     setSending(true);
     setNotice('');
     try {
-      const sent = await sendMessageApi(token, matchId, trimmed);
+      if (pendingSend.current?.content !== trimmed) {
+        pendingSend.current = { content: trimmed, key: createIdempotencyKey() };
+      }
+      const sent = await sendMessageApi(token, matchId, trimmed, pendingSend.current.key);
+      pendingSend.current = null;
       setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
       setDraft('');
       setEmojiOpen(false);
@@ -346,6 +353,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
               );
             })
           )}
+          {sending && <Text style={[chatStyles.metaTime, { textAlign: 'right' }]}>Đang gửi...</Text>}
           {!!notice && <Text style={chatStyles.noticeBanner}>{notice}</Text>}
           </Pressable>
         </ScrollView>

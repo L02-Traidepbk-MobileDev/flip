@@ -9,7 +9,7 @@ const PRIVACY_ITEMS = [
   {
     icon: 'location-outline' as const,
     title: 'Xác minh vị trí trong 150 m',
-    desc: 'Vị trí GPS chỉ dùng để kiểm tra bạn đang có mặt tại địa điểm check-in, không chia sẻ tọa độ chính xác của bạn cho người khác.',
+    desc: 'Flip chỉ lấy vị trí khi bạn check-in hoặc đăng Moment, không theo dõi liên tục. Vị trí GPS chỉ dùng để kiểm tra bạn đang có mặt tại địa điểm check-in, không chia sẻ tọa độ chính xác của bạn cho người khác.',
   },
   {
     icon: 'time-outline' as const,

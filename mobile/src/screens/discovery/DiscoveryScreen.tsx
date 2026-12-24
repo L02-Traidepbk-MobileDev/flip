@@ -82,11 +82,13 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [reacting, setReacting] = useState(false);
+  const [likedIds, setLikedIds] = useState<ReadonlySet<string>>(new Set());
   const [requiresCheckin, setRequiresCheckin] = useState(false);
   const [restrictionMessage, setRestrictionMessage] = useState('');
   const [unavailable, setUnavailable] = useState(paramUnavailable);
   const [activeVenueLabel, setActiveVenueLabel] = useState(venueName);
   const [notice, setNotice] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [reportSheetOpen, setReportSheetOpen] = useState(false);
   const [selectedReason, setSelectedReason] = useState<MomentReportReason | null>(null);
   const [reportConfirmOpen, setReportConfirmOpen] = useState(false);
@@ -116,6 +118,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
     setRequiresCheckin(false);
     setRestrictionMessage('');
     setNotice('');
+    setLoadError('');
 
     try {
       const [deckRes, checkinRes] = await Promise.all([
@@ -164,10 +167,11 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
           return;
         }
         setNotice(error.message);
+        setLoadError(error.message);
       } else {
         setCards([]);
         setNextCursor(null);
-        setNotice(error instanceof Error ? error.message : 'Không kết nối được máy chủ.');
+        setLoadError(error instanceof Error ? error.message : 'Không kết nối được máy chủ.');
       }
     } finally {
       setLoading(false);
@@ -189,6 +193,12 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   }, [fromLikedNotification, paramUnavailable]);
 
   const currentMoment = cards[currentIndex];
+  const currentLiked = !!currentMoment && likedIds.has(currentMoment.id);
+  const emptyTitle = loadError
+    ? 'Không tải được Moment'
+    : cards.length > 0
+      ? 'Đã xem hết Moment'
+      : 'Chưa có Moment để khám phá';
   const remainingBehindCount = Math.max(0, cards.length - currentIndex - 1);
   const visibleBackdrops = BACKDROP_CARD_LAYERS.slice(
     0,
@@ -222,8 +232,9 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
           setCards((prev) => [...prev, ...appended]);
         }
         setNextCursor(res.page.hasMore ? res.page.nextCursor : null);
-      } catch {
+      } catch (error) {
         setNextCursor(null);
+        setLoadError(error instanceof Error ? error.message : 'Không kết nối được máy chủ.');
       } finally {
         setLoadingMore(false);
       }
@@ -231,8 +242,9 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
     [cards, loadingMore, nextCursor, session?.token],
   );
 
+  // UC-09: a Like keeps the current card and turns the button red. The user moves on.
   async function handleLike() {
-    if (!currentMoment || reacting || !session?.token) return;
+    if (!currentMoment || currentLiked || reacting || !session?.token) return;
 
     setReacting(true);
     try {
@@ -243,22 +255,16 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
         createIdempotencyKey(),
       );
 
+      setLikedIds((prev) => new Set(prev).add(currentMoment.id));
+      setNotice('');
+
       if (res.matched && res.match) {
-        const nextIdx = currentIndex + 1;
-        setCurrentIndex(nextIdx);
-        void loadMoreIfNeeded(nextIdx);
         navigation.navigate('Match', {
           partnerName: res.match.partner.displayName,
           matchId: res.match.id,
           partnerAvatarUrl: res.match.partner.avatarUrl ?? currentMoment.photoUrl,
         });
-        return;
       }
-
-      const nextIdx = currentIndex + 1;
-      setNotice('');
-      setCurrentIndex(nextIdx);
-      void loadMoreIfNeeded(nextIdx);
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
         setUnavailable(true);
@@ -276,7 +282,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
     if (reacting) return;
 
     const targetMoment = currentMoment;
-    if (session?.token && targetMoment) {
+    if (session?.token && targetMoment && !likedIds.has(targetMoment.id)) {
       void reactToMomentApi(
         targetMoment.id,
         'pass',
@@ -362,14 +368,13 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
         },
         onPanResponderRelease: (_, g) => {
           if (g.dx > 85 || g.vx > 0.65) {
-            Animated.timing(swipeX, {
-              toValue: 320,
-              duration: 160,
+            Animated.spring(swipeX, {
+              toValue: 0,
               useNativeDriver: true,
-            }).start(() => {
-              swipeX.setValue(0);
-              swipeHandlersRef.current.onLike();
-            });
+              damping: 18,
+              stiffness: 220,
+            }).start();
+            swipeHandlersRef.current.onLike();
             return;
           }
           if (g.dx < -85 || g.vx < -0.65) {
@@ -565,17 +570,24 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
               <View style={discoveryStyles.actionsRow}>
                 <Pressable
                   accessibilityRole="button"
-                  disabled={reacting}
+                  accessibilityState={{ disabled: reacting || currentLiked, selected: currentLiked }}
+                  disabled={reacting || currentLiked}
                   onPress={() => void handleLike()}
                   style={({ pressed }) => [
                     discoveryStyles.actionItem,
                     (pressed || reacting) && checkInSharedStyles.pressed,
                   ]}
                 >
-                  <View style={discoveryStyles.likeCircle}>
-                    <Ionicons color={colors.primary} name="heart-outline" size={22} />
+                  <View style={[discoveryStyles.likeCircle, currentLiked && discoveryStyles.likeCircleActive]}>
+                    <Ionicons
+                      color={currentLiked ? colors.onPrimary : colors.primary}
+                      name={currentLiked ? 'heart' : 'heart-outline'}
+                      size={22}
+                    />
                   </View>
-                  <Text style={discoveryStyles.likeLabel}>{reacting ? 'Đang gửi...' : 'Like'}</Text>
+                  <Text style={discoveryStyles.likeLabel}>
+                    {reacting ? 'Đang gửi...' : currentLiked ? 'Đã Like' : 'Like'}
+                  </Text>
                 </Pressable>
 
                 <Pressable
@@ -612,26 +624,30 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
                   style={discoveryStyles.photoIllusSpark}
                 />
               </View>
-              <Text style={discoveryStyles.emptyTitle}>Chưa có Moment để khám phá</Text>
+              <Text style={discoveryStyles.emptyTitle}>{emptyTitle}</Text>
               <Text style={discoveryStyles.emptyBody}>
                 {loadingMore
                   ? 'Đang tải thêm khoảnh khắc mới...'
-                  : `Hãy check-in tại một địa điểm gần bạn để chia sẻ Moment và khám phá những kết nối mới nhé!`}
+                  : loadError || (cards.length > 0
+                    ? 'Bạn đã xem hết Moment ở đây. Tải lại sau để xem Moment mới nhé!'
+                    : 'Chưa có ai đăng Moment ở đây. Tải lại sau hoặc check-in nơi khác nhé!')}
               </Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => navigation.navigate('LocationVerification')}
-                style={({ pressed }) => [discoveryStyles.ctaPillBtn, pressed && checkInSharedStyles.pressed]}
-              >
-                <Ionicons color={colors.onPrimary} name="location" size={18} />
-                <Text style={discoveryStyles.ctaPillText}>Check-in ngay</Text>
-              </Pressable>
+              {!loadError && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => navigation.navigate('LocationVerification')}
+                  style={({ pressed }) => [discoveryStyles.ctaPillBtn, pressed && checkInSharedStyles.pressed]}
+                >
+                  <Ionicons color={colors.onPrimary} name="location" size={18} />
+                  <Text style={discoveryStyles.ctaPillText}>Check-in ngay</Text>
+                </Pressable>
+              )}
               <Pressable
                 accessibilityRole="button"
                 onPress={handleResetDeck}
                 style={({ pressed }) => [discoveryStyles.resetLink, pressed && checkInSharedStyles.pressed]}
               >
-                <Text style={discoveryStyles.resetLinkText}>Tải lại thẻ bài</Text>
+                <Text style={discoveryStyles.resetLinkText}>{loadError ? 'Thử lại' : 'Tải lại thẻ bài'}</Text>
               </Pressable>
             </View>
 

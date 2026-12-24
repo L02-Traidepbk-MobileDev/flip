@@ -75,6 +75,7 @@ export function CreateMomentScreen({ route, navigation }: ScreenProps<'CreateMom
 
   async function handleSend() {
     if (busy) return;
+    Keyboard.dismiss();
     setBusy(true);
     setError('');
     setPermissionDenied(false);
@@ -223,33 +224,31 @@ export function CreateMomentScreen({ route, navigation }: ScreenProps<'CreateMom
             </View>
           )}
 
-          {!keyboardOpen && (
-            <View style={checkInScreenStyles.previewActions}>
-              <Pressable
-                accessibilityLabel="Hủy và chọn lại ảnh"
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={() => navigation.goBack()}
-                style={({ pressed }) => [checkInScreenStyles.previewIconBtn, pressed && checkInSharedStyles.pressed]}
-              >
-                <Ionicons color={colors.text} name="close" size={24} />
-              </Pressable>
+          <View style={checkInScreenStyles.previewActions}>
+            <Pressable
+              accessibilityLabel="Hủy và chọn lại ảnh"
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => navigation.goBack()}
+              style={({ pressed }) => [checkInScreenStyles.previewIconBtn, pressed && checkInSharedStyles.pressed]}
+            >
+              <Ionicons color={colors.text} name="close" size={24} />
+            </Pressable>
 
-              <Pressable
-                accessibilityLabel="Đăng khoảnh khắc"
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={() => void handleSend()}
-                style={({ pressed }) => [checkInScreenStyles.sendIconBtn, pressed && checkInSharedStyles.pressed]}
-              >
-                {busy ? (
-                  <ActivityIndicator color={colors.primary} size="small" />
-                ) : (
-                  <Ionicons color={colors.primary} name="paper-plane-outline" size={22} />
-                )}
-              </Pressable>
-            </View>
-          )}
+            <Pressable
+              accessibilityLabel="Đăng khoảnh khắc"
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void handleSend()}
+              style={({ pressed }) => [checkInScreenStyles.sendIconBtn, pressed && checkInSharedStyles.pressed]}
+            >
+              {busy ? (
+                <ActivityIndicator color={colors.primary} size="small" />
+              ) : (
+                <Ionicons color={colors.primary} name="paper-plane-outline" size={22} />
+              )}
+            </Pressable>
+          </View>
         </Pressable>
       </KeyboardAvoidingView>
     </CheckInScaffold>
