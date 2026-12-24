@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import type { NextRequest } from "next/server";
+import * as Sentry from "@sentry/nextjs";
+import { after, type NextRequest } from "next/server";
 
 /** Error codes from the OpenAPI `Error` schema. */
 export type ErrorCode =
@@ -102,6 +103,10 @@ export function errorResponse(error: unknown, requestId: string): Response {
     });
   }
   console.error(`[${requestId}]`, error);
+  // Unexpected errors only: ApiErrors (4xx etc.) are normal answers, not bugs.
+  Sentry.captureException(error, { tags: { requestId } });
+  // Vercel may freeze the function after the response, before the event is sent.
+  if (process.env.VERCEL) after(() => Sentry.flush(2000));
   const body: ErrorBody = {
     code: "INTERNAL_ERROR",
     message: "Đã có lỗi xảy ra. Vui lòng thử lại.",

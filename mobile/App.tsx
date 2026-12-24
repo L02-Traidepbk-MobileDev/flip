@@ -7,8 +7,9 @@ import {
   useFonts,
 } from '@expo-google-fonts/be-vietnam-pro';
 import AppNavigator from './src/navigation/AppNavigator';
+import { Sentry } from './src/services/monitoring';
 
-export default function App() {
+function App() {
   const [fontsLoaded, fontError] = useFonts({
     BeVietnamPro_400Regular,
     BeVietnamPro_500Medium,
@@ -23,3 +24,5 @@ export default function App() {
 
   return <AppNavigator />;
 }
+
+export default Sentry.wrap(App);

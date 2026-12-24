@@ -14,6 +14,7 @@ import {
   reactToMomentApi,
   reportMomentApi,
 } from '../../services/api';
+import { track } from '../../services/monitoring';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
 import { CheckInScaffold } from '../check-in/CheckInShared';
@@ -91,6 +92,8 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
   const [selectedReason, setSelectedReason] = useState<MomentReportReason | null>(null);
   const [reportConfirmOpen, setReportConfirmOpen] = useState(false);
   const [reportSuccessOpen, setReportSuccessOpen] = useState(false);
+  // Moments already counted as viewed, so a reload does not count them again.
+  const viewedIds = useRef(new Set<string>());
   const swipeX = useRef(new Animated.Value(0)).current;
 
   const swipeRotate = swipeX.interpolate({
@@ -289,6 +292,19 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
     setNotice(message ?? '');
     setCurrentIndex(nextIdx);
     void loadMoreIfNeeded(nextIdx);
+  }
+
+  /** Counts a photo once it is on screen. A photo opened from a notification is not part of the deck. */
+  function trackPhotoView() {
+    if (!currentMoment || viewedIds.current.has(currentMoment.id)) return;
+    viewedIds.current.add(currentMoment.id);
+    const fromNotification = currentMoment.id === focusMoment?.id;
+    const outsideDeck = focusMoment ? 1 : 0;
+    track('discovery_photo_view', {
+      position: fromNotification ? 1 : currentIndex + 1 - outsideDeck,
+      deckSize: fromNotification ? 1 : cards.length - outsideDeck,
+      fromNotification,
+    });
   }
 
   function openReportSheet() {
@@ -531,6 +547,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
                   <ProtectedImage
                     accessibilityLabel={currentMoment.caption}
                     fallbackSource={currentMoment.fallbackImage}
+                    onLoad={trackPhotoView}
                     resizeMode="cover"
                     style={discoveryStyles.momentImage}
                     token={session?.token}

@@ -62,6 +62,18 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
     ]);
   }
 
+  // Sentry native crash reporting. Source maps are uploaded during release
+  // builds only when SENTRY_AUTH_TOKEN is set (as an `eas env` secret).
+  plugins.push([
+    '@sentry/react-native/expo',
+    {
+      url: 'https://sentry.io/',
+      organization: process.env.SENTRY_ORG?.trim(),
+      project: process.env.SENTRY_PROJECT?.trim(),
+      disableAutoUpload: !process.env.SENTRY_AUTH_TOKEN?.trim(),
+    },
+  ]);
+
   const { owner, projectId } = easProject(projectRoot);
 
   return {
