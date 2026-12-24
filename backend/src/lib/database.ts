@@ -2,6 +2,17 @@ import { Pool, type PoolClient } from "pg";
 
 let pool: Pool | undefined;
 
+function shouldUseSsl(connectionString: string): boolean {
+  if (process.env.DATABASE_SSL === "false") return false;
+  if (process.env.DATABASE_SSL === "true") return true;
+  try {
+    const parsed = new URL(connectionString);
+    return parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
 export function getDatabasePool() {
   if (pool) {
     return pool;
@@ -12,7 +23,13 @@ export function getDatabasePool() {
     throw new Error("DATABASE_URL is required to connect to PostgreSQL");
   }
 
-  pool = new Pool({ connectionString, connectionTimeoutMillis: 3000 });
+  const useSsl = shouldUseSsl(connectionString);
+  pool = new Pool({
+    connectionString,
+    connectionTimeoutMillis: useSsl ? 10000 : 3000,
+    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+    ...(process.env.VERCEL ? { max: 5 } : {}),
+  });
   pool.on("error", (error) => {
     console.error("An idle PostgreSQL connection failed", error.message);
   });
