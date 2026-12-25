@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { File } from 'expo-file-system';
 import { NativeModules, Platform } from 'react-native';
 import { reportError, track } from './monitoring';
 
@@ -442,13 +443,10 @@ async function appendPhoto(form: FormData, field: string, photo: LocalPhoto, def
     return;
   }
 
-  if (Platform.OS === 'android') {
-    form.append(field, { uri: photo.uri, name, type } as unknown as Blob);
-    return;
-  }
-
-  const res = await fetch(photo.uri);
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  // Expo's fetch rejects React Native's { uri } parts, so send the bytes. Do not read them with
+  // fetch(photo.uri): on Android it does not decode the path, and in Expo Go (whose cache folder
+  // has "%" in its name) it returns the text "File not found" instead of the photo.
+  const bytes = await new File(photo.uri).bytes();
   const filePart = {
     name,
     type,

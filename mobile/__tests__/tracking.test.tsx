@@ -52,7 +52,6 @@ describe('api.ts', () => {
   });
 
   it('đăng Moment lỗi chỉ có started; gửi lại thành công có success cùng attemptId', async () => {
-    const photo = { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0xff, 0xd8]).buffer };
     const send = () =>
       createMomentRequest(
         {
@@ -63,12 +62,12 @@ describe('api.ts', () => {
         },
         'tok',
       );
-    fetchMock.mockResolvedValueOnce(photo).mockRejectedValueOnce(new Error('offline'));
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
     await expect(send()).rejects.toThrow();
     expect(events('moment_create_started')).toEqual([['moment_create_started', { attemptId: 'k1' }]]);
     expect(events('moment_create_success')).toHaveLength(0);
 
-    fetchMock.mockResolvedValueOnce(photo).mockResolvedValueOnce(json(201, {}));
+    fetchMock.mockResolvedValueOnce(json(201, {}));
     await send();
     expect(events('moment_create_started')).toHaveLength(2);
     expect(events('moment_create_success')).toEqual([['moment_create_success', { attemptId: 'k1' }]]);

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { requireUser } from "@/lib/auth";
-import { RULES } from "@/lib/env";
+import { isProduction, RULES } from "@/lib/env";
 import { ApiError, isUuid, parseNumber, publicOrigin, route, validationError } from "@/lib/http";
 import { fingerprint, IDEMPOTENCY_HEADER, withIdempotency } from "@/lib/idempotency";
 import { detectPhotoType } from "@/lib/images";
@@ -57,6 +57,12 @@ export const POST = route(async (request, _context: unknown, requestId) => {
   const photoBytes = new Uint8Array(await photo.arrayBuffer());
   const photoType = detectPhotoType(photoBytes);
   if (!photoType) {
+    if (!isProduction()) {
+      const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
+      console.warn(
+        `[dev photo] rejected: ${photoBytes.length} bytes, starts ${hex(photoBytes.slice(0, 12))}, ends ${hex(photoBytes.slice(-12))}`,
+      );
+    }
     throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Chỉ hỗ trợ ảnh JPEG, PNG, WebP còn nguyên vẹn.");
   }
 
