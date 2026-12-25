@@ -2,6 +2,7 @@
  * Lớp gọi API của app: mỗi màn hình đi qua các hàm này để nói chuyện với backend.
  * fetch được thay bằng bản giả nên không cần backend thật.
  */
+import { File } from 'expo-file-system';
 import {
   api,
   ApiError,
@@ -50,8 +51,6 @@ function reply(status: number, body?: unknown) {
     ok: status >= 200 && status < 300,
     status,
     json: () => (body === undefined ? Promise.reject(new Error('no body')) : Promise.resolve(body)),
-    // appendPhoto reads the local photo with fetch(uri).arrayBuffer() before the upload.
-    arrayBuffer: () => Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff]).buffer),
   });
 }
 
@@ -238,6 +237,17 @@ describe('Check-in và Moment (UC-03 – UC-06, UC-22)', () => {
     expect(form.get('caption')).toBe('Xin chào');
     expect(form.get('confirmVenueSwitch')).toBe('true');
     expect(form.get('photo')).toMatchObject({ type: 'image/jpeg', name: 'moment.jpg' });
+  });
+
+  it('đọc ảnh bằng File, không bằng fetch (đường dẫn Expo Go chứa %)', async () => {
+    fetchMock.mockReturnValue(reply(201, {}));
+    const uri = 'file:///data/cache/ExperienceData/%2540an%252Fflip/ImageManipulator/a.jpg';
+    await postMoment({ photo: { uri }, venueId: 'v1', location, idempotencyKey: 'k' });
+    expect(File).toHaveBeenLastCalledWith(uri);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const form = lastCall()[1].body as unknown as NativeFormData;
+    const photo = form.get('photo') as { bytes: () => Promise<Uint8Array> };
+    await expect(photo.bytes()).resolves.toEqual(new Uint8Array([0xff, 0xd8, 0xff]));
   });
 
   it('caption rỗng không được gửi; ảnh WebP nhận đúng định dạng', async () => {

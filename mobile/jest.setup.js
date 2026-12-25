@@ -6,3 +6,8 @@ jest.mock('./src/services/monitoring', () => ({
   navigationIntegration: { registerNavigationContainer: jest.fn() },
   Sentry: { wrap: (component) => component },
 }));
+
+// Photos are read from disk with File(uri).bytes() before the upload.
+jest.mock('expo-file-system', () => ({
+  File: jest.fn((uri) => ({ uri, bytes: async () => new Uint8Array([0xff, 0xd8, 0xff]) })),
+}));
