@@ -28,7 +28,8 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
 
   const initialOwnCount = activeCheckin?.venue.id === venue.id ? activeCheckin.momentCount : momentCount;
   const [ownCount, setOwnCount] = useState<number>(initialOwnCount);
-  const [othersCount, setOthersCount] = useState<number>(0);
+  // Cards of other people in the Discovery deck; null until the deck is loaded.
+  const [othersCount, setOthersCount] = useState<number | null>(null);
 
   useEffect(() => {
     setActiveCheckin({
@@ -49,7 +50,7 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
     if (!session?.token) {
       const cached = activeCheckinRef.current;
       setOwnCount(cached?.venue.id === currentVenue.id ? cached.momentCount : momentCount);
-      setOthersCount(0);
+      setOthersCount(null);
       return;
     }
 
@@ -71,6 +72,8 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
 
     if (deckRes.status === 'fulfilled') {
       setOthersCount(deckRes.value.data.length);
+    } else {
+      setOthersCount(null);
     }
   }, [momentCount, navigation, session?.token, setActiveCheckin, venue.id]);
 
@@ -80,7 +83,14 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
     }, [loadCheckedInMoments]),
   );
 
-  const totalCardCount = ownCount + othersCount;
+  // Own Moments never appear in Discovery, so they are not counted as cards to flip.
+  const hasCards = othersCount !== null && othersCount > 0;
+  const cardsLabel =
+    othersCount === null
+      ? 'Mở Khám phá để xem thẻ'
+      : hasCards
+        ? `${othersCount} thẻ để khám phá`
+        : 'Chưa có thẻ để khám phá';
   const campusTitle = venue.fullName.split('·')[1]?.trim() || venue.name;
 
   const baseLat =
@@ -89,17 +99,20 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
     venue.venueLongitude ?? (venue.longitude !== 0 ? venue.longitude : DEFAULT_MAP_CENTER.longitude);
 
   const momentMarkers: MapVenueMarker[] = useMemo(() => {
-    const visibleCards = Math.min(Math.max(totalCardCount, 1), MOMENT_CARD_OFFSETS.length);
+    if (!hasCards) {
+      return [{ id: `venue-${venue.id}`, name: venue.name, latitude: baseLat, longitude: baseLon, kind: 'venue' }];
+    }
+    const visibleCards = Math.min(othersCount, MOMENT_CARD_OFFSETS.length);
     return MOMENT_CARD_OFFSETS.slice(0, visibleCards).map((offset, idx) => ({
       id: `moment-card-${venue.id}-${idx}`,
       name: `Moment tại ${venue.name}`,
       latitude: baseLat + offset.dLat,
       longitude: baseLon + offset.dLon,
       kind: 'moment',
-      badgeCount: idx === 0 ? totalCardCount : undefined,
+      badgeCount: idx === 0 ? othersCount : undefined,
       tiltDeg: offset.tilt,
     }));
-  }, [baseLat, baseLon, totalCardCount, venue.id, venue.name]);
+  }, [baseLat, baseLon, hasCards, othersCount, venue.id, venue.name]);
 
   function handleFlipCards() {
     navigation.navigate('Discovery', {
@@ -114,7 +127,7 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
         <View style={checkInScreenStyles.checkedInMapWrap}>
           <CheckInMapPreview
             markers={momentMarkers}
-            onSelectMarker={handleFlipCards}
+            onSelectMarker={hasCards ? handleFlipCards : undefined}
             userLocation={
               venue.latitude !== 0 || venue.longitude !== 0
                 ? {
@@ -127,19 +140,21 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
           >
             <View style={checkInScreenStyles.checkedInPill}>
               <Text style={checkInScreenStyles.checkedInPillText}>
-                Đã check-in · {venue.name} ({totalCardCount} thẻ)
+                Đã check-in · {venue.name}
               </Text>
             </View>
 
             <View pointerEvents="box-none" style={checkInScreenStyles.deckStage}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleFlipCards}
-                style={({ pressed }) => [checkInScreenStyles.flipDeckButton, pressed && checkInSharedStyles.pressed]}
-              >
-                <View style={checkInScreenStyles.flipDeckDot} />
-                <Text style={checkInScreenStyles.flipDeckText}>Chạm để lật thẻ bài</Text>
-              </Pressable>
+              {hasCards && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={handleFlipCards}
+                  style={({ pressed }) => [checkInScreenStyles.flipDeckButton, pressed && checkInSharedStyles.pressed]}
+                >
+                  <View style={checkInScreenStyles.flipDeckDot} />
+                  <Text style={checkInScreenStyles.flipDeckText}>Chạm để lật thẻ bài</Text>
+                </Pressable>
+              )}
             </View>
           </CheckInMapPreview>
         </View>
@@ -152,7 +167,7 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
             <View style={checkInScreenStyles.statusTextGroup}>
               <Text style={checkInScreenStyles.statusTitle}>{campusTitle}</Text>
               <Text style={checkInScreenStyles.statusDesc}>
-                Tổng {totalCardCount} thẻ · {ownCount} của bạn · {othersCount} của mọi người
+                {cardsLabel} · Bạn có {ownCount} Moment
               </Text>
             </View>
           </View>

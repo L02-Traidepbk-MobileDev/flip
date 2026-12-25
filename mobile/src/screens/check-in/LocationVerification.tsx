@@ -343,7 +343,7 @@ export function LocationVerification({ navigation }: ScreenProps<'LocationVerifi
                 showsVerticalScrollIndicator={false}
                 style={checkInScreenStyles.venueList}
               >
-                {venues.length === 0 ? (
+                {gpsFailure || apiError ? null : venues.length === 0 ? (
                   <Text style={checkInScreenStyles.venueMeta}>
                     Chưa có địa điểm nào trong bán kính 150 m quanh vị trí hiện tại.
                   </Text>

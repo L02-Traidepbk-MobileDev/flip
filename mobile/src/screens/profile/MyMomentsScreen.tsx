@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { confirmAction } from '../../components/confirmAction';
 import { ProtectedImage } from '../../components/ProtectedImage';
 import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
@@ -199,7 +200,14 @@ export function MyMomentsScreen({ navigation }: ScreenProps<'MyMoments'>) {
                       accessibilityLabel={`Xóa Moment tại ${moment.venue.name}`}
                       accessibilityRole="button"
                       disabled={deletingId !== null}
-                      onPress={() => void handleDeleteMoment(moment.id)}
+                      onPress={() =>
+                        confirmAction(
+                          'Xóa Moment này?',
+                          'Moment sẽ bị gỡ khỏi Khám phá và không khôi phục được.',
+                          'Xóa',
+                          () => void handleDeleteMoment(moment.id),
+                        )
+                      }
                       style={({ pressed }) => [
                         profileStyles.momentDeleteBtn,
                         (pressed || deletingId !== null) && profileStyles.pressed,
