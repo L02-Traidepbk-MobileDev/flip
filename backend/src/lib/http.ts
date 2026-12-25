@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
 import { after, type NextRequest } from "next/server";
+import { recordApiMetric } from "./metrics";
 
 /** Error codes from the OpenAPI `Error` schema. */
 export type ErrorCode =
@@ -83,14 +84,24 @@ type Handler<C> = (request: NextRequest, context: C, requestId: string) => Promi
  */
 export function route<C>(handler: Handler<C>) {
   return async (request: NextRequest, context: C): Promise<Response> => {
+    const startedAt = Date.now();
     const requestId = newRequestId();
     let response: Response;
+    let errorCode: string | null = null;
     try {
       response = await handler(request, context, requestId);
     } catch (error) {
+      errorCode = error instanceof ApiError ? error.code : "INTERNAL_ERROR";
       response = errorResponse(error, requestId);
     }
     response.headers.set("X-Request-Id", requestId);
+    await recordApiMetric({
+      method: request.method,
+      pathname: request.nextUrl.pathname,
+      statusCode: response.status,
+      errorCode,
+      durationMs: Date.now() - startedAt,
+    });
     return response;
   };
 }

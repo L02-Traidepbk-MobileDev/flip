@@ -67,6 +67,7 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
   const [loadingMore, setLoadingMore] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [markingAll, setMarkingAll] = useState(false);
   const hasUnread = items.some((item) => !item.readAt);
 
@@ -75,12 +76,14 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
       if (!token) return;
       if (mode === 'refresh') setRefreshing(true);
       else setLoading(true);
+      setLoadError('');
       try {
         const res = await getNotificationsApi(token);
         setItems(res.data);
         setNextCursor(res.page.hasMore ? res.page.nextCursor : null);
-      } catch {
-        setItems((prev) => prev);
+      } catch (err) {
+        // Keep what is shown and let the user try again.
+        setLoadError(err instanceof Error ? err.message : 'Không tải được thông báo.');
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -222,7 +225,7 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
     );
   }
 
-  const emptyComponent = !loading ? (
+  const emptyComponent = !loading && !loadError ? (
     <View style={notificationsStyles.emptyWrap}>
       <View style={notificationsStyles.emptyIconCircle}>
         <Ionicons color={colors.primary} name="notifications-outline" size={28} />
@@ -275,6 +278,11 @@ export function NotificationsScreen({ navigation }: ScreenProps<'Notifications'>
       title="Thông báo"
     >
       {!!notice && <Text style={notificationsStyles.notice}>{notice}</Text>}
+      {!!loadError && (
+        <Pressable accessibilityRole="button" onPress={() => void loadFirstPage('initial')}>
+          <Text style={notificationsStyles.notice}>{loadError} Chạm để thử lại.</Text>
+        </Pressable>
+      )}
       {loading && items.length === 0 ? (
         <ActivityIndicator color={colors.primary} style={notificationsStyles.loader} />
       ) : (

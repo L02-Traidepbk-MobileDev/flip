@@ -140,10 +140,15 @@ export function CaptureMomentScreen({ route, navigation }: ScreenProps<'CaptureM
       }
 
       let finalUri = photo.uri;
-      if (facing === 'front' && Platform.OS !== 'web') {
+      if (Platform.OS !== 'web') {
+        const actions: ImageManipulator.Action[] = [];
+        if (facing === 'front') {
+          actions.push({ flip: ImageManipulator.FlipType.Horizontal });
+        }
+        actions.push({ resize: { width: 1440 } });
         const manipulated = await ImageManipulator.manipulateAsync(
           photo.uri,
-          [{ flip: ImageManipulator.FlipType.Horizontal }],
+          actions,
           { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG },
         );
         finalUri = manipulated.uri;
@@ -171,18 +176,28 @@ export function CaptureMomentScreen({ route, navigation }: ScreenProps<'CaptureM
       if (result.canceled) return;
       const selected = result.assets[0];
       const mime = selected.file?.type || selected.mimeType;
-      if (mime && !['image/jpeg', 'image/png', 'image/webp'].includes(mime)) {
+      let finalUri = selected.uri;
+      let finalMime = mime ?? 'image/jpeg';
+      let finalName = selected.fileName ?? `moment-${Date.now()}.jpg`;
+
+      if (Platform.OS !== 'web') {
+        const manipulated = await ImageManipulator.manipulateAsync(
+          selected.uri,
+          [{ resize: { width: 1440 } }],
+          { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG },
+        );
+        finalUri = manipulated.uri;
+        finalMime = 'image/jpeg';
+        finalName = `moment-${Date.now()}.jpg`;
+      } else if (mime && !['image/jpeg', 'image/png', 'image/webp'].includes(mime)) {
         throw new Error('Vui lòng chọn ảnh JPEG, PNG hoặc WebP.');
-      }
-      if ((selected.file?.size ?? selected.fileSize ?? 0) > 10 * 1024 * 1024) {
-        throw new Error('Ảnh tối đa 10 MB.');
       }
 
       navigation.navigate('CreateMoment', {
         ...venue,
-        photoUri: selected.uri,
-        mimeType: mime ?? undefined,
-        fileName: selected.fileName ?? undefined,
+        photoUri: finalUri,
+        mimeType: finalMime,
+        fileName: finalName,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể chọn ảnh từ thư viện.');

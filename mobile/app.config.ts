@@ -80,7 +80,7 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
     ...config,
     name: config.name ?? 'Flip local',
     slug: config.slug ?? 'flip-local',
-    owner,
+    owner: owner ?? config.owner,
     plugins,
     extra: {
       ...config.extra,

@@ -1,10 +1,17 @@
 {
   "expo": {
-    "name": "Flip local",
+    "name": "Flip",
     "slug": "flip-local",
+    "owner": "arrebol04",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/logo.png",
     "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFF7EE"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.traidepbk.flip"
@@ -12,7 +19,8 @@
     "android": {
       "package": "com.traidepbk.flip",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE"
+        "foregroundImage": "./assets/logo.png",
+        "backgroundColor": "#FFF7EE"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -34,6 +42,11 @@
       ],
       "expo-image-picker",
       "expo-font"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "4d97a7c3-7c89-4d6b-b57b-92bf742505f3"
+      }
+    }
   }
 }

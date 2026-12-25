@@ -167,6 +167,10 @@ export const discoveryStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  likeCircleActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
   likeLabel: {
     ...typography.label,
     fontFamily: fonts.bold,
