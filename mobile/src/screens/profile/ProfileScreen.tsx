@@ -192,9 +192,10 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
                 navigation.navigate('CheckedIn', {
                   ...activeCheckin.venue,
                   momentCount,
+                  fromProfile: true,
                 });
               } else {
-                navigation.navigate('LocationVerification');
+                navigation.navigate('CheckedIn', { fromProfile: true, empty: true });
               }
             }}
             style={({ pressed }) => [profileStyles.sectionRow, pressed && profileStyles.pressed]}

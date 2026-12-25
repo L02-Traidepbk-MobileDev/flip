@@ -311,9 +311,13 @@ export async function api<T>(
   } catch (err) {
     track('api_network_error');
     const detail = __DEV__ && err instanceof Error && err.message ? ` (${err.message})` : '';
-    throw new Error(
-      `Không kết nối được máy chủ (${baseUrl}). Hãy chắc chắn backend đang chạy và cùng Wi-Fi.${detail}`,
-    );
+    const isLocalServer = /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.|10\.|172\.)/i.test(baseUrl);
+    if (__DEV__ && isLocalServer) {
+      throw new Error(
+        `Không kết nối được máy chủ (${baseUrl}). Hãy chắc chắn backend đang chạy và cùng Wi-Fi.${detail}`,
+      );
+    }
+    throw new Error(`Không kết nối được máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.${detail}`);
   }
 
   if (

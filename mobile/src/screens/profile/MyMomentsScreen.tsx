@@ -6,7 +6,13 @@ import { confirmAction } from '../../components/confirmAction';
 import { ProtectedImage } from '../../components/ProtectedImage';
 import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
-import { ApiError, deleteMomentApi, getCurrentMomentsApi, type MyMomentItem } from '../../services/api';
+import {
+  ApiError,
+  cancelCheckinApi,
+  deleteMomentApi,
+  getCurrentMomentsApi,
+  type MyMomentItem,
+} from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
 import { CheckInScaffold } from '../check-in/CheckInShared';
@@ -44,6 +50,7 @@ export function MyMomentsScreen({ navigation }: ScreenProps<'MyMoments'>) {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [endingCheckin, setEndingCheckin] = useState(false);
   const [errorText, setErrorText] = useState('');
 
   const loadMoments = useCallback(
@@ -90,6 +97,27 @@ export function MyMomentsScreen({ navigation }: ScreenProps<'MyMoments'>) {
     navigation.navigate('LocationVerification');
   }
 
+  async function handleEndCheckin() {
+    if (endingCheckin || !session?.token) return;
+    setEndingCheckin(true);
+    setErrorText('');
+    try {
+      await cancelCheckinApi(session.token);
+      setActiveCheckin(null);
+      setMoments([]);
+    } catch (err) {
+      setErrorText(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Không thể kết thúc check-in lúc này.',
+      );
+    } finally {
+      setEndingCheckin(false);
+    }
+  }
+
   async function handleDeleteMoment(momentId: string) {
     if (deletingId || !session?.token) return;
     setDeletingId(momentId);
@@ -123,6 +151,7 @@ export function MyMomentsScreen({ navigation }: ScreenProps<'MyMoments'>) {
   return (
     <CheckInScaffold
       headerRightSlot={<View style={{ width: 36 }} />}
+      hideBottomBar
       onBack={() => navigation.goBack()}
       title="Lịch sử Moment"
     >
@@ -196,29 +225,57 @@ export function MyMomentsScreen({ navigation }: ScreenProps<'MyMoments'>) {
                       )}
                     </View>
 
-                    <Pressable
-                      accessibilityLabel={`Xóa Moment tại ${moment.venue.name}`}
-                      accessibilityRole="button"
-                      disabled={deletingId !== null}
-                      onPress={() =>
-                        confirmAction(
-                          'Xóa Moment này?',
-                          'Moment sẽ bị gỡ khỏi Khám phá và không khôi phục được.',
-                          'Xóa',
-                          () => void handleDeleteMoment(moment.id),
-                        )
-                      }
-                      style={({ pressed }) => [
-                        profileStyles.momentDeleteBtn,
-                        (pressed || deletingId !== null) && profileStyles.pressed,
-                      ]}
-                    >
-                      {isDeletingThis ? (
-                        <ActivityIndicator color={colors.primary} size="small" />
-                      ) : (
-                        <Ionicons color={colors.primary} name="trash-outline" size={18} />
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      {moment.status === 'active' && (
+                        <Pressable
+                          accessibilityLabel={`Kết thúc check-in tại ${moment.venue.name}`}
+                          accessibilityRole="button"
+                          disabled={endingCheckin || deletingId !== null}
+                          onPress={() =>
+                            confirmAction(
+                              'Kết thúc check-in?',
+                              'Bạn có chắc chắn muốn dừng check-in hiện tại không? Các Moment tại địa điểm này sẽ ngừng hiển thị trên Khám phá.',
+                              'Kết thúc',
+                              () => void handleEndCheckin(),
+                            )
+                          }
+                          style={({ pressed }) => [
+                            profileStyles.momentDeleteBtn,
+                            (pressed || endingCheckin || deletingId !== null) && profileStyles.pressed,
+                          ]}
+                        >
+                          {endingCheckin ? (
+                            <ActivityIndicator color={colors.primary} size="small" />
+                          ) : (
+                            <Ionicons color={colors.primary} name="stop-circle-outline" size={19} />
+                          )}
+                        </Pressable>
                       )}
-                    </Pressable>
+
+                      <Pressable
+                        accessibilityLabel={`Xóa Moment tại ${moment.venue.name}`}
+                        accessibilityRole="button"
+                        disabled={endingCheckin || deletingId !== null}
+                        onPress={() =>
+                          confirmAction(
+                            'Xóa Moment này?',
+                            'Bạn có chắc chắn muốn xóa Moment này không? Moment sẽ bị gỡ khỏi Khám phá và không thể khôi phục.',
+                            'Xóa',
+                            () => void handleDeleteMoment(moment.id),
+                          )
+                        }
+                        style={({ pressed }) => [
+                          profileStyles.momentDeleteBtn,
+                          (pressed || endingCheckin || deletingId !== null) && profileStyles.pressed,
+                        ]}
+                      >
+                        {isDeletingThis ? (
+                          <ActivityIndicator color={colors.primary} size="small" />
+                        ) : (
+                          <Ionicons color={colors.primary} name="trash-outline" size={18} />
+                        )}
+                      </Pressable>
+                    </View>
                   </View>
                 );
               })}

@@ -28,7 +28,6 @@ type DeckItem = {
   venueLabel: string;
   photoUrl?: string;
   expiresAt?: string;
-  fallbackImage: ReturnType<typeof require>;
 };
 
 const BACKDROP_CARD_LAYERS: {
@@ -137,17 +136,13 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
       const deck = focusMoment
         ? [focusMoment, ...deckRes.data.filter((item) => item.id !== focusMoment.id)]
         : deckRes.data;
-      const mapped: DeckItem[] = deck.map((item, idx) => ({
+      const mapped: DeckItem[] = deck.map((item) => ({
         id: item.id,
         authorName: 'Ẩn danh',
         caption: item.caption || 'Đang ở đây ngay lúc này ✨',
         venueLabel: item.venue.name,
         photoUrl: item.photoUrl,
         expiresAt: item.expiresAt,
-        fallbackImage:
-          idx % 2 === 0
-            ? require('../../../assets/auth/step2.png')
-            : require('../../../assets/auth/step3.png'),
       }));
 
       setCards(mapped);
@@ -219,17 +214,13 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
         const existingIds = new Set(cards.map((c) => c.id));
         const appended: DeckItem[] = res.data
           .filter((item) => !existingIds.has(item.id))
-          .map((item, idx) => ({
+          .map((item) => ({
             id: item.id,
             authorName: 'Ẩn danh',
             caption: item.caption || 'Đang ở đây ngay lúc này ✨',
             venueLabel: item.venue.name,
             photoUrl: item.photoUrl,
             expiresAt: item.expiresAt,
-            fallbackImage:
-              idx % 2 === 0
-                ? require('../../../assets/auth/step2.png')
-                : require('../../../assets/auth/step3.png'),
           }));
         if (appended.length > 0) {
           setCards((prev) => [...prev, ...appended]);
@@ -265,7 +256,8 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
         navigation.navigate('Match', {
           partnerName: res.match.partner.displayName,
           matchId: res.match.id,
-          partnerAvatarUrl: res.match.partner.avatarUrl ?? currentMoment.photoUrl,
+          partnerAvatarUrl: res.match.partner.avatarUrl ?? null,
+          partnerMomentUrl: currentMoment.photoUrl,
         });
       }
     } catch (error) {
@@ -549,34 +541,66 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
                   onPress={() => advanceCard()}
                   style={discoveryStyles.momentCard}
                 >
-                  <ProtectedImage
-                    accessibilityLabel={currentMoment.caption}
-                    fallbackSource={currentMoment.fallbackImage}
-                    onLoad={trackPhotoView}
-                    resizeMode="cover"
-                    style={discoveryStyles.momentImage}
-                    token={session?.token}
-                    uri={currentMoment.photoUrl}
-                  />
+                  <View style={discoveryStyles.momentPhotoFrame}>
+                    <ProtectedImage
+                      accessibilityLabel={currentMoment.caption}
+                      fallbackElement={
+                        <View
+                          accessibilityLabel={currentMoment.caption}
+                          style={[
+                            discoveryStyles.momentImage,
+                            {
+                              backgroundColor: '#2B1B22',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 8,
+                            },
+                          ]}
+                        >
+                          <Ionicons color="rgba(255,255,255,0.6)" name="image-outline" size={40} />
+                          <Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 13 }}>
+                            Không tải được ảnh khoảnh khắc
+                          </Text>
+                        </View>
+                      }
+                      onLoad={trackPhotoView}
+                      resizeMode="cover"
+                      style={discoveryStyles.momentImage}
+                      token={session?.token}
+                      uri={currentMoment.photoUrl}
+                    />
 
-                  <View style={discoveryStyles.topOverlayRow}>
-                    <View style={discoveryStyles.overlayPill}>
-                      <Text style={discoveryStyles.overlayPillText}>Ẩn danh</Text>
-                    </View>
-                    <View style={discoveryStyles.overlayPill}>
-                      <Text style={discoveryStyles.overlayPillText}>
-                        {currentIndex + 1}/{cards.length}
-                      </Text>
+                    <View style={discoveryStyles.topOverlayRow}>
+                      <View style={discoveryStyles.overlayPill}>
+                        <Ionicons color={colors.text} name="glasses-outline" size={14} />
+                        <Text style={discoveryStyles.overlayPillText}>Ẩn danh</Text>
+                      </View>
+                      <View style={discoveryStyles.overlayPill}>
+                        <Text style={discoveryStyles.overlayPillText}>
+                          {currentIndex + 1} / {cards.length}
+                        </Text>
+                      </View>
                     </View>
                   </View>
 
-                  <View style={discoveryStyles.bottomScrim}>
-                    <Text style={discoveryStyles.captionText}>{currentMoment.caption}</Text>
-                    <View style={discoveryStyles.locationPill}>
-                      <Ionicons color={colors.primary} name="location" size={13} />
-                      <Text style={discoveryStyles.locationPillText}>
-                        {route.params?.venueName ?? currentMoment.venueLabel}
+                  <View style={discoveryStyles.polaroidFooter}>
+                    <View style={discoveryStyles.polaroidMeta}>
+                      <Text numberOfLines={2} style={discoveryStyles.captionText}>
+                        {currentMoment.caption}
                       </Text>
+                      <View style={discoveryStyles.locationPill}>
+                        <Ionicons color={colors.primary} name="location" size={13} />
+                        <Text numberOfLines={1} style={discoveryStyles.locationPillText}>
+                          {route.params?.venueName ?? currentMoment.venueLabel}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={discoveryStyles.polaroidHeartWrap}>
+                      <Ionicons
+                        color={colors.primary}
+                        name={currentLiked ? 'heart' : 'heart-outline'}
+                        size={28}
+                      />
                     </View>
                   </View>
                 </Pressable>
@@ -597,9 +621,9 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
                 >
                   <View style={[discoveryStyles.likeCircle, currentLiked && discoveryStyles.likeCircleActive]}>
                     <Ionicons
-                      color={currentLiked ? colors.onPrimary : colors.primary}
-                      name={currentLiked ? 'heart' : 'heart-outline'}
-                      size={22}
+                      color={colors.onPrimary}
+                      name="heart"
+                      size={24}
                     />
                   </View>
                   <Text style={discoveryStyles.likeLabel}>
@@ -614,7 +638,7 @@ export default function DiscoveryScreen({ route, navigation }: ScreenProps<'Disc
                   style={({ pressed }) => [discoveryStyles.actionItem, pressed && checkInSharedStyles.pressed]}
                 >
                   <View style={discoveryStyles.reportCircle}>
-                    <Ionicons color={colors.muted} name="flag-outline" size={20} />
+                    <Ionicons color={colors.text} name="flag-outline" size={22} />
                   </View>
                   <Text style={discoveryStyles.reportLabel}>Báo cáo</Text>
                 </Pressable>

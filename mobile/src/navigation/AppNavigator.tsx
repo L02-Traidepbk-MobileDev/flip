@@ -25,6 +25,7 @@ import { MatchScreen } from '../screens/matches/MatchScreen';
 import { ChatListScreen } from '../screens/chat/ChatListScreen';
 import { ChatScreen } from '../screens/chat/ChatScreen';
 import { ProfileScreen } from '../screens/profile/ProfileScreen';
+import { PartnerProfileScreen } from '../screens/profile/PartnerProfileScreen';
 import { MyMomentsScreen } from '../screens/profile/MyMomentsScreen';
 import { EditProfileScreen } from '../screens/profile/EditProfileScreen';
 import { PrivacySafetyScreen } from '../screens/profile/PrivacySafetyScreen';
@@ -221,6 +222,7 @@ export default function AppNavigator() {
                     <Stack.Screen name="ChatList" component={ChatListScreen} options={tabScreenOptions} />
                     <Stack.Screen name="Chat" component={ChatScreen} options={{ headerShown: false }} />
                     <Stack.Screen name="Profile" component={ProfileScreen} options={{ headerShown: false }} />
+                    <Stack.Screen name="PartnerProfile" component={PartnerProfileScreen} options={{ headerShown: false }} />
                     <Stack.Screen name="MyMoments" component={MyMomentsScreen} options={{ headerShown: false }} />
                     <Stack.Screen name="EditProfile" component={EditProfileScreen} options={{ headerShown: false }} />
                     <Stack.Screen name="PrivacySafety" component={PrivacySafetyScreen} options={{ headerShown: false }} />

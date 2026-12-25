@@ -7,38 +7,52 @@ import type { ScreenProps } from '../../navigation/types';
 import { getCurrentCheckinApi, getDiscoveryDeckApi } from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors } from '../../theme/tokens';
-import { CheckInMapPreview, CheckInScaffold } from './CheckInShared';
+import { CheckInMapPreview, CheckInScaffold, type CheckInVenue } from './CheckInShared';
 import { checkInSharedStyles } from './CheckInShared.styles';
 import { checkInScreenStyles } from './CheckInScreens.styles';
+import { profileStyles } from '../profile/ProfileScreens.styles';
 import type { MapVenueMarker } from './InteractiveMap.types';
 import { DEFAULT_MAP_CENTER } from './mapHtml';
 
-const MOMENT_CARD_OFFSETS: { dLat: number; dLon: number; tilt: number }[] = [
-  { dLat: 0, dLon: 0, tilt: 8 },
-  { dLat: 0.00038, dLon: -0.00042, tilt: -7 },
-  { dLat: -0.00032, dLon: 0.00045, tilt: 10 },
-  { dLat: 0.00042, dLon: 0.00036, tilt: -9 },
-  { dLat: -0.00036, dLon: -0.00034, tilt: 5 },
-  { dLat: 0.00022, dLon: 0.00052, tilt: -6 },
-];
-
 export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>) {
-  const { momentCount = 1, ...venue } = route.params;
+  const params = route.params;
+  const fromProfile = params.fromProfile ?? false;
+  const venueParams = 'empty' in params && params.empty ? null : (params as CheckInVenue & { momentCount?: number; fromProfile?: boolean });
+  const momentCount = venueParams?.momentCount ?? 1;
+  const venue: CheckInVenue | null = venueParams
+    ? {
+        id: venueParams.id,
+        name: venueParams.name,
+        fullName: venueParams.fullName,
+        subtitle: venueParams.subtitle,
+        category: venueParams.category,
+        latitude: venueParams.latitude,
+        longitude: venueParams.longitude,
+        venueLatitude: venueParams.venueLatitude,
+        venueLongitude: venueParams.venueLongitude,
+        accuracy: venueParams.accuracy,
+        capturedAt: venueParams.capturedAt,
+        eligible: venueParams.eligible,
+        isCurrent: venueParams.isCurrent,
+      }
+    : null;
   const { session, activeCheckin, setActiveCheckin } = useSession();
 
-  const initialOwnCount = activeCheckin?.venue.id === venue.id ? activeCheckin.momentCount : momentCount;
+  const initialOwnCount =
+    venue && activeCheckin?.venue.id === venue.id ? activeCheckin.momentCount : momentCount;
   const [ownCount, setOwnCount] = useState<number>(initialOwnCount);
   // Cards of other people in the Discovery deck; null until the deck is loaded.
   const [othersCount, setOthersCount] = useState<number | null>(null);
 
   useEffect(() => {
+    if (!venue) return;
     setActiveCheckin({
       venue,
       momentCount: initialOwnCount,
     });
     // Sync active check-in when arriving on CheckedInScreen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [venue.id]);
+  }, [venue?.id]);
 
   const activeCheckinRef = useRef(activeCheckin);
   activeCheckinRef.current = activeCheckin;
@@ -47,6 +61,7 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
 
   const loadCheckedInMoments = useCallback(async () => {
     const currentVenue = venueRef.current;
+    if (!currentVenue) return;
     if (!session?.token) {
       const cached = activeCheckinRef.current;
       setOwnCount(cached?.venue.id === currentVenue.id ? cached.momentCount : momentCount);
@@ -62,7 +77,9 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
     if (checkinRes.status === 'fulfilled') {
       if (!checkinRes.value.checkin) {
         setActiveCheckin(null);
-        navigation.reset({ index: 0, routes: [{ name: 'CheckInHome' }] });
+        if (!fromProfile) {
+          navigation.reset({ index: 0, routes: [{ name: 'CheckInHome' }] });
+        }
         return;
       }
       const nextOwn = checkinRes.value.checkin.activeMomentCount;
@@ -75,7 +92,7 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
     } else {
       setOthersCount(null);
     }
-  }, [momentCount, navigation, session?.token, setActiveCheckin, venue.id]);
+  }, [fromProfile, momentCount, navigation, session?.token, setActiveCheckin]);
 
   useFocusEffect(
     useCallback(() => {
@@ -91,38 +108,80 @@ export function CheckedInScreen({ route, navigation }: ScreenProps<'CheckedIn'>)
       : hasCards
         ? `${othersCount} thẻ để khám phá`
         : 'Chưa có thẻ để khám phá';
-  const campusTitle = venue.fullName.split('·')[1]?.trim() || venue.name;
+  const campusTitle = venue ? venue.fullName.split('·')[1]?.trim() || venue.name : '';
 
-  const baseLat =
-    venue.venueLatitude ?? (venue.latitude !== 0 ? venue.latitude : DEFAULT_MAP_CENTER.latitude);
-  const baseLon =
-    venue.venueLongitude ?? (venue.longitude !== 0 ? venue.longitude : DEFAULT_MAP_CENTER.longitude);
+  const baseLat = venue
+    ? (venue.venueLatitude ?? (venue.latitude !== 0 ? venue.latitude : DEFAULT_MAP_CENTER.latitude))
+    : DEFAULT_MAP_CENTER.latitude;
+  const baseLon = venue
+    ? (venue.venueLongitude ?? (venue.longitude !== 0 ? venue.longitude : DEFAULT_MAP_CENTER.longitude))
+    : DEFAULT_MAP_CENTER.longitude;
+
+  const totalVenueMoments = ownCount + (othersCount ?? 0);
 
   const momentMarkers: MapVenueMarker[] = useMemo(() => {
-    if (!hasCards) {
+    if (!venue) return [];
+    if (totalVenueMoments <= 0) {
       return [{ id: `venue-${venue.id}`, name: venue.name, latitude: baseLat, longitude: baseLon, kind: 'venue' }];
     }
-    const visibleCards = Math.min(othersCount, MOMENT_CARD_OFFSETS.length);
-    return MOMENT_CARD_OFFSETS.slice(0, visibleCards).map((offset, idx) => ({
-      id: `moment-card-${venue.id}-${idx}`,
-      name: `Moment tại ${venue.name}`,
-      latitude: baseLat + offset.dLat,
-      longitude: baseLon + offset.dLon,
-      kind: 'moment',
-      badgeCount: idx === 0 ? othersCount : undefined,
-      tiltDeg: offset.tilt,
-    }));
-  }, [baseLat, baseLon, hasCards, othersCount, venue.id, venue.name]);
+    return [
+      {
+        id: `moment-card-${venue.id}`,
+        name: `Moment tại ${venue.name}`,
+        latitude: baseLat,
+        longitude: baseLon,
+        kind: 'moment',
+        badgeCount: totalVenueMoments,
+        tiltDeg: 6,
+      },
+    ];
+  }, [baseLat, baseLon, totalVenueMoments, venue]);
+
+  if (!venue) {
+    return (
+      <CheckInScaffold
+        activeTab="check-in"
+        headerRightSlot={<View style={{ width: 36 }} />}
+        hideBottomBar
+        onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
+        title="Check-in hiện tại"
+      >
+        <View style={profileStyles.momentsBody}>
+          <View style={profileStyles.momentsCenter}>
+            <View style={profileStyles.multiMomentIconCircle}>
+              <Ionicons color={colors.primary} name="location-outline" size={34} />
+            </View>
+            <Text style={profileStyles.momentsTitle}>Bạn chưa check-in</Text>
+            <Text style={profileStyles.momentsSubtitle}>
+              Hãy bắt đầu check-in tại một địa điểm gần bạn để chia sẻ Moment và khám phá những người xung quanh nhé.
+            </Text>
+          </View>
+          <View style={profileStyles.momentsActions}>
+            <Button
+              label="Bắt đầu check-in"
+              onPress={() => navigation.reset({ index: 0, routes: [{ name: 'CheckInHome' }] })}
+            />
+          </View>
+        </View>
+      </CheckInScaffold>
+    );
+  }
 
   function handleFlipCards() {
+    if (!venue) return;
     navigation.navigate('Discovery', {
       venueName: venue.name,
-      remainingTime: '1g 12p',
     });
   }
 
   return (
-    <CheckInScaffold activeTab="check-in" title="Check-in">
+    <CheckInScaffold
+      activeTab="check-in"
+      headerRightSlot={fromProfile ? <View style={{ width: 36 }} /> : undefined}
+      hideBottomBar={fromProfile}
+      onBack={fromProfile && navigation.canGoBack() ? () => navigation.goBack() : undefined}
+      title={fromProfile ? 'Check-in hiện tại' : 'Check-in'}
+    >
       <View style={checkInScreenStyles.checkedInBody}>
         <View style={checkInScreenStyles.checkedInMapWrap}>
           <CheckInMapPreview

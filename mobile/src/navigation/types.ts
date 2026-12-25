@@ -34,7 +34,9 @@ export type RootStackParamList = {
         mimeType?: string;
         fileName?: string;
     };
-    CheckedIn: CheckInVenue & { momentCount?: number };
+    CheckedIn:
+        | (CheckInVenue & { momentCount?: number; fromProfile?: boolean })
+        | { fromProfile: true; empty: true };
     Discovery: {
         venueName?: string;
         remainingTime?: string;
@@ -44,10 +46,25 @@ export type RootStackParamList = {
         focusMoment?: DiscoveryCard;
     } | undefined;
     Notifications: undefined;
-    Match: { partnerName?: string; matchId?: string; partnerAvatarUrl?: string | null } | undefined;
+    Match:
+        | {
+              partnerName?: string;
+              matchId?: string;
+              partnerAvatarUrl?: string | null;
+              partnerMomentUrl?: string | null;
+              myMomentUrl?: string | null;
+          }
+        | undefined;
     ChatList: { removedId?: string; statusNotice?: string } | undefined;
     Chat: { matchId: string; partnerName?: string; initial?: string; partnerAvatarUrl?: string | null };
     Profile: undefined;
+    PartnerProfile: {
+        matchId: string;
+        partnerName: string;
+        partnerAvatarUrl?: string | null;
+        bio?: string | null;
+        interests?: string[];
+    };
     MyMoments: { momentId?: string } | undefined;
     EditProfile: undefined;
     PrivacySafety: undefined;

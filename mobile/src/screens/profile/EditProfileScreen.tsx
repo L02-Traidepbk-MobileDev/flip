@@ -3,7 +3,6 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import {
-  Alert,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -64,21 +63,27 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
       const asset = result.canceled ? null : result.assets[0];
       if (asset?.uri) {
         if (Platform.OS !== 'web') {
-          const manipulated = await ImageManipulator.manipulateAsync(
-            asset.uri,
-            [{ resize: { width: 640 } }],
-            { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG },
-          );
-          setAvatarUri(manipulated.uri);
-          setPickedAvatar({
-            uri: manipulated.uri,
-            mimeType: 'image/jpeg',
-            fileName: `avatar-${Date.now()}.jpg`,
-          });
-        } else {
-          setAvatarUri(asset.uri);
-          setPickedAvatar({ uri: asset.uri, mimeType: asset.mimeType, fileName: asset.fileName });
+          try {
+            const manipulated = await ImageManipulator.manipulateAsync(
+              asset.uri,
+              [{ resize: { width: 640 } }],
+              { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG },
+            );
+            if (manipulated?.uri) {
+              setAvatarUri(manipulated.uri);
+              setPickedAvatar({
+                uri: manipulated.uri,
+                mimeType: 'image/jpeg',
+                fileName: `avatar-${Date.now()}.jpg`,
+              });
+              return;
+            }
+          } catch {
+            // Fall back to original picked asset when manipulator is unavailable.
+          }
         }
+        setAvatarUri(asset.uri);
+        setPickedAvatar({ uri: asset.uri, mimeType: asset.mimeType, fileName: asset.fileName });
       }
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : 'Không mở được thư viện ảnh.');
@@ -155,18 +160,6 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
     } finally {
       setSaving(false);
     }
-  }
-
-  function handleDeleteAccount() {
-    if (Platform.OS === 'web') {
-      setErrorText('Tính năng xóa tài khoản đang được hoàn thiện.');
-      return;
-    }
-    Alert.alert(
-      'Xóa tài khoản',
-      'Tính năng xóa tài khoản vĩnh viễn đang được hoàn thiện. Bạn có thể đăng xuất tại màn hình Hồ sơ.',
-      [{ text: 'Đóng', style: 'cancel' }],
-    );
   }
 
   return (
@@ -353,15 +346,6 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
             </View>
 
             {!!errorText && <Text style={profileStyles.errorNote}>{errorText}</Text>}
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={handleDeleteAccount}
-              style={({ pressed }) => [profileStyles.deleteAccountBtn, pressed && profileStyles.pressed]}
-            >
-              <Ionicons color={colors.primary} name="trash-outline" size={16} />
-              <Text style={profileStyles.deleteAccountText}>Xóa tài khoản</Text>
-            </Pressable>
           </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>

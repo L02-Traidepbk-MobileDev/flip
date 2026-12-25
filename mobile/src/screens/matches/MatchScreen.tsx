@@ -1,9 +1,11 @@
+import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ProtectedImage } from '../../components/ProtectedImage';
 import { getAvatarInitial } from '../../components/UserAvatar';
 import { Button } from '../../components/ui';
 import type { ScreenProps } from '../../navigation/types';
+import { getCurrentMomentsApi } from '../../services/api';
 import { useSession } from '../../services/session';
 import { colors, fonts } from '../../theme/tokens';
 import { matchStyles } from './MatchScreen.styles';
@@ -29,6 +31,26 @@ export function MatchScreen({ route, navigation }: ScreenProps<'Match'>) {
   const partnerName = route.params?.partnerName ?? 'Người dùng';
   const matchId = route.params?.matchId ?? '';
   const partnerAvatarUrl = route.params?.partnerAvatarUrl ?? null;
+  const partnerMomentUrl = route.params?.partnerMomentUrl ?? null;
+  const [myMomentUrl, setMyMomentUrl] = useState<string | null>(route.params?.myMomentUrl ?? null);
+
+  useEffect(() => {
+    if (myMomentUrl || !session?.token) return;
+    let cancelled = false;
+    getCurrentMomentsApi(session.token)
+      .then((res) => {
+        if (!cancelled && res.data.length > 0) {
+          setMyMomentUrl(res.data[0].photoUrl);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [myMomentUrl, session?.token]);
+
+  const leftPhotoUrl = myMomentUrl ?? myAvatarUrl;
+  const rightPhotoUrl = partnerMomentUrl ?? partnerAvatarUrl;
 
   function handleStartChat() {
     navigation.reset({
@@ -52,31 +74,29 @@ export function MatchScreen({ route, navigation }: ScreenProps<'Match'>) {
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={matchStyles.shell}>
       <View style={matchStyles.container}>
         <View style={matchStyles.stage}>
+          <Text style={matchStyles.matchTitle}>
+            Bạn và <Text style={matchStyles.matchTitleName}>{partnerName}</Text> đã match với nhau
+          </Text>
+
           <View style={matchStyles.polaroidRow}>
             <View style={[matchStyles.polaroidCard, matchStyles.polaroidLeft]}>
-              {myAvatarUrl ? (
-                <ProtectedImage
-                  resizeMode="cover"
-                  style={matchStyles.polaroidImage}
-                  token={session?.token}
-                  uri={myAvatarUrl}
-                />
-              ) : (
-                <AvatarPlaceholder label={myName} tintBg="#FCE8EE" />
-              )}
+              <ProtectedImage
+                fallbackElement={<AvatarPlaceholder label={myName} tintBg="#FCE8EE" />}
+                resizeMode="cover"
+                style={matchStyles.polaroidImage}
+                token={session?.token}
+                uri={leftPhotoUrl}
+              />
               <Text style={matchStyles.polaroidLabel}>Bạn</Text>
             </View>
             <View style={[matchStyles.polaroidCard, matchStyles.polaroidRight]}>
-              {partnerAvatarUrl ? (
-                <ProtectedImage
-                  resizeMode="cover"
-                  style={matchStyles.polaroidImage}
-                  token={session?.token}
-                  uri={partnerAvatarUrl}
-                />
-              ) : (
-                <AvatarPlaceholder label={partnerName} tintBg="#EDEFF7" />
-              )}
+              <ProtectedImage
+                fallbackElement={<AvatarPlaceholder label={partnerName} tintBg="#EDEFF7" />}
+                resizeMode="cover"
+                style={matchStyles.polaroidImage}
+                token={session?.token}
+                uri={rightPhotoUrl}
+              />
               <Text style={matchStyles.polaroidLabel}>{partnerName}</Text>
             </View>
           </View>

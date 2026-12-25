@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ComponentRef } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, Keyboard, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { UserAvatar } from '../../components/UserAvatar';
 import type { ScreenProps } from '../../navigation/types';
@@ -258,6 +258,10 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={chatStyles.chatShell}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1, width: '100%' }}
+      >
       <View style={chatStyles.chatContainer}>
         <View style={chatStyles.chatHeader}>
           <View style={chatStyles.chatHeaderLeft}>
@@ -374,15 +378,6 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
         )}
 
         <View style={chatStyles.composerBar}>
-          <Pressable
-            accessibilityLabel="Chọn ảnh"
-            accessibilityRole="button"
-            onPress={() => setNotice('Gửi ảnh trong chat chưa được hỗ trợ ở phiên bản này.')}
-            style={({ pressed }) => [chatStyles.composerIconCircle, pressed && chatStyles.pressed]}
-          >
-            <Ionicons color={colors.primary} name="image-outline" size={20} />
-          </Pressable>
-
           <View style={chatStyles.composerInputPill}>
             <TextInput
               accessibilityLabel="Nhập tin nhắn"
@@ -416,6 +411,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           </Pressable>
         </View>
       </View>
+      </KeyboardAvoidingView>
 
       <Modal
         animationType="slide"
@@ -451,6 +447,42 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
                   ))}
                 </View>
               )}
+
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setSheetOpen(false);
+                  navigation.navigate('PartnerProfile', {
+                    matchId,
+                    partnerName: partnerProfile?.displayName ?? (partnerName || 'Người dùng'),
+                    partnerAvatarUrl: partnerProfile?.avatarUrl ?? partnerAvatarUrl,
+                    bio: partnerProfile?.bio ?? null,
+                    interests: partnerProfile?.interests ?? [],
+                  });
+                }}
+                style={({ pressed }) => [
+                  {
+                    marginTop: 8,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    paddingVertical: 10,
+                    paddingHorizontal: 18,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: colors.primary,
+                    backgroundColor: colors.primarySoft,
+                    alignSelf: 'stretch',
+                  },
+                  pressed && chatStyles.pressed,
+                ]}
+              >
+                <Ionicons color={colors.primary} name="person-outline" size={16} />
+                <Text style={{ color: colors.primary, fontWeight: '600', fontSize: 14 }}>
+                  Xem thông tin cá nhân
+                </Text>
+              </Pressable>
             </View>
 
             <View style={chatStyles.sheetDivider} />

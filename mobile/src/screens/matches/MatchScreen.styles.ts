@@ -24,6 +24,18 @@ export const matchStyles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xl,
   },
+  matchTitle: {
+    ...typography.title,
+    fontFamily: fonts.bold,
+    fontSize: 20,
+    lineHeight: 28,
+    color: colors.text,
+    textAlign: 'center',
+    paddingHorizontal: spacing.sm,
+  },
+  matchTitleName: {
+    color: colors.primary,
+  },
   polaroidRow: {
     flexDirection: 'row',
     alignItems: 'center',
