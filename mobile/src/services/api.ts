@@ -416,7 +416,7 @@ export type ProfileUpdate = {
 /** Picked image to upload, as expo-image-picker returns it. */
 export type LocalPhoto = { uri: string; mimeType?: string; fileName?: string | null };
 
-/** Appends a local photo to a FormData, compatible with web and Expo 58 native fetch. */
+/** Appends a local photo to a FormData, compatible with web, Android, and iOS Expo 58. */
 async function appendPhoto(form: FormData, field: string, photo: LocalPhoto, defaultName: string) {
   const source = photo.fileName ?? photo.uri;
   const type =
@@ -425,13 +425,19 @@ async function appendPhoto(form: FormData, field: string, photo: LocalPhoto, def
   const extension = type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg';
   const name = photo.fileName || `${defaultName}.${extension}`;
 
-  const res = await fetch(photo.uri);
   if (Platform.OS === 'web') {
+    const res = await fetch(photo.uri);
     const blob = await res.blob();
     form.append(field, blob, name);
     return;
   }
 
+  if (Platform.OS === 'android') {
+    form.append(field, { uri: photo.uri, name, type } as unknown as Blob);
+    return;
+  }
+
+  const res = await fetch(photo.uri);
   const bytes = new Uint8Array(await res.arrayBuffer());
   const filePart = {
     name,

@@ -24,11 +24,16 @@ function ascii(bytes: Uint8Array, offset: number, length: number) {
 export function detectPhotoType(bytes: Uint8Array): PhotoType | null {
   const n = bytes.length;
 
-  // JPEG: starts with SOI (FF D8 FF) and ends with EOI (FF D9).
+  // JPEG: starts with SOI (FF D8 FF) and contains an EOI (FF D9) marker.
+  // Modern Android/iOS cameras (Samsung, Pixel, Xiaomi) may append XMP/GainMap/MPF
+  // metadata after EOI, so we scan backwards for FF D9 instead of requiring it at EOF.
   if (n >= 4 && startsWith(bytes, [0xff, 0xd8, 0xff])) {
-    let end = n;
-    while (end > 2 && bytes[end - 1] === 0x00) end--; // some encoders pad with zeros
-    return bytes[end - 2] === 0xff && bytes[end - 1] === 0xd9 ? JPEG : null;
+    for (let i = n - 2; i >= 2; i--) {
+      if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) {
+        return JPEG;
+      }
+    }
+    return null;
   }
 
   // PNG: 8-byte signature, IHDR first, IEND chunk at the end.

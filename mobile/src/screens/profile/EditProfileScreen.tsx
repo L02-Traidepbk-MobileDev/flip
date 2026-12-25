@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import {
   Alert,
@@ -62,8 +63,22 @@ export function EditProfileScreen({ navigation }: ScreenProps<'EditProfile'>) {
       });
       const asset = result.canceled ? null : result.assets[0];
       if (asset?.uri) {
-        setAvatarUri(asset.uri);
-        setPickedAvatar({ uri: asset.uri, mimeType: asset.mimeType, fileName: asset.fileName });
+        if (Platform.OS !== 'web') {
+          const manipulated = await ImageManipulator.manipulateAsync(
+            asset.uri,
+            [{ resize: { width: 640 } }],
+            { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG },
+          );
+          setAvatarUri(manipulated.uri);
+          setPickedAvatar({
+            uri: manipulated.uri,
+            mimeType: 'image/jpeg',
+            fileName: `avatar-${Date.now()}.jpg`,
+          });
+        } else {
+          setAvatarUri(asset.uri);
+          setPickedAvatar({ uri: asset.uri, mimeType: asset.mimeType, fileName: asset.fileName });
+        }
       }
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : 'Không mở được thư viện ảnh.');

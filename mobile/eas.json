@@ -22,6 +22,9 @@
     "production": {
       "environment": "production",
       "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://flip-delta-eight.vercel.app"
+      },
       "android": {
         "buildType": "apk"
       }
