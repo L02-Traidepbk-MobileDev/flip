@@ -11,6 +11,7 @@ type ProtectedImageProps = Omit<ImageProps, 'source'> & {
 
 /**
  * Renders either a local bundled asset (`fallbackSource`) or a protected API image URL.
+ * `onLoad` fires only for the real photo, not for the fallback.
  * On web, `<img>` cannot send `Authorization` headers directly, so we fetch a Blob first.
  */
 export function ProtectedImage({
@@ -73,14 +74,14 @@ export function ProtectedImage({
 
   if (failed || !resolvedUrl) {
     if (fallbackElement !== undefined) return <>{fallbackElement}</>;
-    return fallbackSource ? <Image {...rest} source={fallbackSource} /> : null;
+    return fallbackSource ? <Image {...rest} onLoad={undefined} source={fallbackSource} /> : null;
   }
 
   if (Platform.OS === 'web') {
     const src = webBlobUrl;
     if (!src) {
       if (fallbackElement !== undefined) return <>{fallbackElement}</>;
-      return fallbackSource ? <Image {...rest} source={fallbackSource} /> : null;
+      return fallbackSource ? <Image {...rest} onLoad={undefined} source={fallbackSource} /> : null;
     }
     return <Image {...rest} onError={() => setFailed(true)} source={{ uri: src }} />;
   }

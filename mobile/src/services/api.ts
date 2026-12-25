@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
+import { reportError, track } from './monitoring';
 
 const BACKEND_PORT = 3000;
 
@@ -307,6 +308,7 @@ export async function api<T>(
   try {
     response = await sendRequest(token);
   } catch (err) {
+    track('api_network_error');
     const detail = __DEV__ && err instanceof Error && err.message ? ` (${err.message})` : '';
     throw new Error(
       `Không kết nối được máy chủ (${baseUrl}). Hãy chắc chắn backend đang chạy và cùng Wi-Fi.${detail}`,
@@ -342,6 +344,14 @@ export async function api<T>(
   }
 
   if (!response.ok) {
+    if (response.status >= 500) {
+      // Path without the query string and IDs: no search terms, coordinates or user data.
+      const route = path.split('?')[0].replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, ':id');
+      reportError(new Error(`API ${response.status} ${method} ${route}`), {
+        status: response.status,
+        code: result.code ?? 'unknown',
+      });
+    }
     throw new ApiError(
       result.message || 'Yêu cầu thất bại.',
       response.status,
@@ -713,10 +723,16 @@ export async function createMomentRequest(
 
   await appendPhoto(form, 'photo', params.photo, 'moment');
 
-  return api<CreateMomentResponse>('/api/v1/moments', token, form, {
+  // The idempotency key is random and kept on retry, so it links started and success.
+  const attemptId = params.idempotencyKey;
+  track('moment_create_started', { attemptId });
+  const created = await api<CreateMomentResponse>('/api/v1/moments', token, form, {
     method: 'POST',
     headers: { 'Idempotency-Key': params.idempotencyKey },
   });
+  // Only after the server has confirmed the Moment.
+  track('moment_create_success', { attemptId });
+  return created;
 }
 
 // ---------------------------------------------------------------------------
@@ -741,7 +757,7 @@ export async function reactToMomentApi(
   token: string,
   idempotencyKey?: string,
 ): Promise<ReactionResponse> {
-  return api<ReactionResponse>(
+  const result = await api<ReactionResponse>(
     `/api/v1/moments/${encodeURIComponent(momentId)}/reactions`,
     token,
     { type },
@@ -750,6 +766,9 @@ export async function reactToMomentApi(
       headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
     },
   );
+  track(type === 'like' ? 'discovery_like' : 'discovery_pass');
+  if (result.matched) track('match_created');
+  return result;
 }
 
 /** POST /moments/{id}/reports: report a Moment in Discovery (UC-08). */

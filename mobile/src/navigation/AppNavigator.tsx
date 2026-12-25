@@ -3,6 +3,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { createNavigationContainerRef, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { navigationIntegration } from '../services/monitoring';
 import { WelcomeStartScreen } from '../screens/auth/WelcomeStartScreen';
 import { SignUpScreen } from '../screens/auth/SignUpScreen';
 import { LoginScreen } from '../screens/auth/LoginScreen';
@@ -187,7 +188,10 @@ export default function AppNavigator() {
     return (
         <SafeAreaProvider>
             <SessionContext.Provider value={{ session, setSession, activeCheckin, setActiveCheckin }}>
-                <NavigationContainer ref={navigationRef}>
+                <NavigationContainer
+                    ref={navigationRef}
+                    onReady={() => navigationIntegration.registerNavigationContainer(navigationRef)}
+                >
                 <Stack.Navigator
                     initialRouteName={initialRoute}
                     screenOptions={{
